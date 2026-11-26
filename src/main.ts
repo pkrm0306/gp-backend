@@ -159,6 +159,7 @@ const ALLOWED_CORS_ORIGINS = [
   'https://greenpro-new-design-admin.vercel.app',
   'https://greenpro-new-design-vendor.vercel.app',
   'https://updateddesign.vercel.app',
+  'https://portals-greenpro.vercel.app',
 ];
 
 function buildCorsOrigins(): string[] {
