@@ -45,6 +45,14 @@ export type ExecutiveKpiKey =
 
 export type ExecutiveKpiFormat = 'number' | 'currency';
 
+/** Hover breakdown row for summary KPI cards (manufacturers / products / revenue). */
+export type ExecutiveKpiBreakdownItem = {
+  key: string;
+  label: string;
+  value: number;
+  href: string;
+};
+
 export type ExecutiveKpiCard = {
   key: ExecutiveKpiKey;
   label: string;
@@ -54,6 +62,7 @@ export type ExecutiveKpiCard = {
   format: ExecutiveKpiFormat;
   href: string;
   sparkline: number[];
+  breakdown?: ExecutiveKpiBreakdownItem[];
 };
 
 export type ExecutiveKpiPayload = {

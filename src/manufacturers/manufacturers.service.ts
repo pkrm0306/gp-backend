@@ -66,15 +66,20 @@ import { normalizeManufacturerName } from './manufacturer-identifier.util';
 import { ZohoDealsService } from '../zoho/services/zoho-deals.service';
 import { LifecycleNotificationService } from '../notifications/lifecycle-notification.service';
 import { PartnersService } from '../partners/partners.service';
-import { countCertifiedPlantCertificatesByManufacturerIds } from '../product-registration/helpers/certified-plant-certificate-count.util';
+import {
+  countCertifiedPlantCertificatesByManufacturerIds,
+  matchCertifiedProductsForManufacturerBatch,
+} from '../product-registration/helpers/certified-plant-certificate-count.util';
 import {
   ProductPlant,
   ProductPlantDocument,
 } from '../product-registration/schemas/product-plant.schema';
+import { matchActiveProducts } from '../product-registration/constants/active-product.filter';
 import {
   allocateUniqueSlug,
   isValidPublicSlug,
 } from '../common/utils/unique-slug.util';
+import { PRODUCT_STATUS_CERTIFIED } from '../renew/constants/product-status.constants';
 import ExcelJS from 'exceljs';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
@@ -1183,6 +1188,7 @@ export class ManufacturersService implements OnModuleInit {
       vendor_phone: m.vendor_phone ?? '',
       vendor_status: vSt,
       vendorStatusLabel: vendorStatusLabel(vSt),
+      /** Legacy vendor Active/Inactive toggle (vendor_status === 1). */
       statusToggle: vSt === 1 ? ('On' as const) : ('Off' as const),
       deactivationRemark:
         String(
@@ -1200,9 +1206,24 @@ export class ManufacturersService implements OnModuleInit {
         ? { productCount: options.productCount }
         : {}),
       ...(options.certifiedProductCount !== undefined
-        ? { certifiedProductCount: options.certifiedProductCount }
+        ? {
+            certifiedProductCount: options.certifiedProductCount,
+            hasCertifiedProduct: options.certifiedProductCount >= 1,
+            /** Verified-list Status: ON iff ≥1 certified product. */
+            certificationStatusToggle:
+              options.certifiedProductCount >= 1
+                ? ('On' as const)
+                : ('Off' as const),
+          }
         : options.productCount !== undefined
-          ? { certifiedProductCount: options.productCount }
+          ? {
+              certifiedProductCount: options.productCount,
+              hasCertifiedProduct: options.productCount >= 1,
+              certificationStatusToggle:
+                options.productCount >= 1
+                  ? ('On' as const)
+                  : ('Off' as const),
+            }
           : {}),
       ...this.formatPublicManufacturerLocationFields(options.location),
       ...seo,
@@ -3463,6 +3484,12 @@ export class ManufacturersService implements OnModuleInit {
   private buildListFilter(
     query: ListManufacturersQueryDto,
     restrictToManufacturerIds?: Types.ObjectId[],
+    options?: {
+      /** When set for verified list, Active/Inactive filters by certified-product presence. */
+      skipVendorStatusFilter?: boolean;
+      certifiedProductManufacturerIds?: Types.ObjectId[];
+      certifiedStatus?: 'active' | 'inactive';
+    },
   ): Record<string, unknown> {
     const parts: Record<string, unknown>[] = [];
 
@@ -3486,9 +3513,24 @@ export class ManufacturersService implements OnModuleInit {
       parts.push(scopeFilter);
     }
 
-    const vendorStatusFilter = resolveVendorStatusFilter(query);
-    if (vendorStatusFilter) {
-      parts.push(vendorStatusFilter);
+    if (
+      options?.certifiedStatus &&
+      options.certifiedProductManufacturerIds !== undefined
+    ) {
+      if (options.certifiedStatus === 'active') {
+        parts.push({
+          _id: { $in: options.certifiedProductManufacturerIds },
+        });
+      } else {
+        parts.push({
+          _id: { $nin: options.certifiedProductManufacturerIds },
+        });
+      }
+    } else if (!options?.skipVendorStatusFilter) {
+      const vendorStatusFilter = resolveVendorStatusFilter(query);
+      if (vendorStatusFilter) {
+        parts.push(vendorStatusFilter);
+      }
     }
     if (
       query.manufacturerName !== undefined &&
@@ -3755,6 +3797,101 @@ export class ManufacturersService implements OnModuleInit {
   }
 
   /**
+   * Certified product counts keyed by manufacturer `_id`.
+   * Ownership matches plant-certificate logic: `manufacturerId` OR `vendorId`.
+   */
+  private async countCertifiedProductsByManufacturer(
+    manufacturerIds: Types.ObjectId[],
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!manufacturerIds.length) {
+      return out;
+    }
+
+    const idSet = new Set(manufacturerIds.map((id) => id.toString()));
+    for (const id of manufacturerIds) {
+      out.set(id.toString(), 0);
+    }
+
+    const products = await this.productModel
+      .find(matchCertifiedProductsForManufacturerBatch(manufacturerIds))
+      .select('_id manufacturerId vendorId')
+      .lean()
+      .exec();
+
+    for (const product of products) {
+      const manufacturerId = String(product.manufacturerId ?? '').trim();
+      const vendorId = String(product.vendorId ?? '').trim();
+      const ownerKey =
+        manufacturerId && idSet.has(manufacturerId)
+          ? manufacturerId
+          : vendorId && idSet.has(vendorId)
+            ? vendorId
+            : null;
+      if (!ownerKey) continue;
+      out.set(ownerKey, (out.get(ownerKey) ?? 0) + 1);
+    }
+
+    return out;
+  }
+
+  /**
+   * Manufacturer IDs that own ≥1 certified product via manufacturerId or vendorId.
+   * Used for verified Active/Inactive filters.
+   */
+  private async listManufacturerIdsWithCertifiedProducts(): Promise<
+    Types.ObjectId[]
+  > {
+    const rows = await this.productModel
+      .aggregate<{ _id: Types.ObjectId }>([
+        {
+          $match: matchActiveProducts({
+            productStatus: PRODUCT_STATUS_CERTIFIED,
+          }),
+        },
+        {
+          $project: {
+            owners: {
+              $setUnion: [
+                {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$manufacturerId', null] },
+                        { $ne: [{ $type: '$manufacturerId' }, 'missing'] },
+                      ],
+                    },
+                    ['$manufacturerId'],
+                    [],
+                  ],
+                },
+                {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$vendorId', null] },
+                        { $ne: [{ $type: '$vendorId' }, 'missing'] },
+                      ],
+                    },
+                    ['$vendorId'],
+                    [],
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        { $unwind: '$owners' },
+        { $group: { _id: '$owners' } },
+      ])
+      .exec();
+
+    return rows
+      .map((row) => row._id)
+      .filter((id): id is Types.ObjectId => !!id);
+  }
+
+  /**
    * Preferred card location: manufacturer HQ/profile city is not stored, so fall back
    * to the most common primary-plant city among publicly listed certified products
    * (same visibility as POST /website/public/products/certified/list). Tie-break by
@@ -3973,7 +4110,29 @@ export class ManufacturersService implements OnModuleInit {
     const sortOrder = order === 'desc' ? -1 : 1;
     const sort: Record<string, 1 | -1> = { [sortBy]: sortOrder };
 
-    const filter = this.buildListFilter(query, restrictToManufacturerIds);
+    const scope = query.scope ?? 'all';
+    const statusLabels = query.status ?? [];
+    const wantsActive = statusLabels.includes('active');
+    const wantsInactive = statusLabels.includes('inactive');
+    const verifiedCertStatusFilter =
+      scope === 'verified' &&
+      ((wantsActive && !wantsInactive) || (wantsInactive && !wantsActive))
+        ? wantsActive
+          ? ('active' as const)
+          : ('inactive' as const)
+        : undefined;
+
+    let certifiedProductManufacturerIds: Types.ObjectId[] | undefined;
+    if (verifiedCertStatusFilter) {
+      certifiedProductManufacturerIds =
+        await this.listManufacturerIdsWithCertifiedProducts();
+    }
+
+    const filter = this.buildListFilter(query, restrictToManufacturerIds, {
+      skipVendorStatusFilter: scope === 'verified',
+      certifiedProductManufacturerIds,
+      certifiedStatus: verifiedCertStatusFilter,
+    });
     const skip = (page - 1) * limit;
 
     const [rows, total] = await Promise.all([
@@ -4004,14 +4163,17 @@ export class ManufacturersService implements OnModuleInit {
         : Promise.resolve(undefined),
     ]);
 
-    const certifiedPlantCountsByManufacturerId =
+    const [certifiedPlantCountsByManufacturerId, certifiedProductCounts] =
       useWebsitePublicCertifiedProductCount
-        ? undefined
-        : await countCertifiedPlantCertificatesByManufacturerIds(
-            this.productModel,
-            this.productPlantModel,
-            manufacturerIds,
-          );
+        ? [undefined, undefined]
+        : await Promise.all([
+            countCertifiedPlantCertificatesByManufacturerIds(
+              this.productModel,
+              this.productPlantModel,
+              manufacturerIds,
+            ),
+            this.countCertifiedProductsByManufacturer(manufacturerIds),
+          ]);
 
     const data = await Promise.all(
       rows.map(async (m) => {
@@ -4031,6 +4193,8 @@ export class ManufacturersService implements OnModuleInit {
           });
         }
         const counts = await this.countForManufacturer(mid);
+        const certifiedProductCount =
+          certifiedProductCounts?.get(mid.toString()) ?? 0;
         return this.formatManufacturerApiRow(m, {
           primaryVendorUserName: primaryVendor?.name,
           primaryVendorUserId: primaryVendor?.userId,
@@ -4038,6 +4202,7 @@ export class ManufacturersService implements OnModuleInit {
           manufacturer_vendor_count: counts.manufacturer_vendor_count,
           certifiedPlantCount:
             certifiedPlantCountsByManufacturerId?.get(mid.toString()) ?? 0,
+          certifiedProductCount,
           // Admin list: raw DB SEO only (no website DEFAULT_SEO_META).
         });
       }),

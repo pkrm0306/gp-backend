@@ -579,7 +579,7 @@ export class AdminDashboardController {
   @ApiOperation({
     summary: 'Smart alerts generated from dashboard signals',
     description:
-      'Vendors awaiting approval, payments pending, expiring certificates, assessment backlog, revenue decrease, renewals.',
+      'URN-level pending actions: payment approvals (registration/renewal), renewal eligibility / expiry window, document verification (registration + renewal), and new URN applications. Categories are fair-mixed so one type cannot fill the panel.',
   })
   async getSmartAlerts(@Query() query: DashboardMetricsQueryDto) {
     const filters = await this.adminService.resolveDashboardMetricsFilters(query);

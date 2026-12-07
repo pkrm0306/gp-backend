@@ -10,6 +10,10 @@ import {
   ProcessMpManufacturingUnitDocument,
 } from '../../process-mp-manufacturing-units/schemas/process-mp-manufacturing-unit.schema';
 import {
+  ProcessWmManufacturingUnit,
+  ProcessWmManufacturingUnitDocument,
+} from '../../process-wm-manufacturing-units/schemas/process-wm-manufacturing-unit.schema';
+import {
   RawMaterialsRecycledContent,
   RawMaterialsRecycledContentDocument,
 } from '../../raw-materials-recycled-content/schemas/raw-materials-recycled-content.schema';
@@ -18,10 +22,6 @@ import {
   RawMaterialsRecoveryDocument,
 } from '../../raw-materials-recovery/schemas/raw-materials-recovery.schema';
 import {
-  RawMaterialsRapidlyRenewableMaterials,
-  RawMaterialsRapidlyRenewableMaterialsDocument,
-} from '../../raw-materials-rapidly-renewable-materials/schemas/raw-materials-rapidly-renewable-materials.schema';
-import {
   RawMaterialsUtilizationRmc,
   RawMaterialsUtilizationRmcDocument,
 } from '../../raw-materials-utilization-rmc/schemas/raw-materials-utilization-rmc.schema';
@@ -29,13 +29,20 @@ import { PRODUCT_STATUS_CERTIFIED } from '../../renew/constants/product-status.c
 import type { ResolvedDashboardFilters } from '../utils/dashboard-metrics-filters.util';
 import { buildProductSnapshotMatch } from '../utils/dashboard-metrics-filters.util';
 import {
-  averagePositivePercent,
+  aggregateManufacturingSustainability,
+  aggregateWasteSustainability,
+  formatAbsoluteLabel,
   maxRecycledPercentFromRmcRow,
-  renewableCarbonScore,
   roundContributionPercent,
   SUSTAINABILITY_CONTRIBUTION_DEFS,
+  type SustainabilityContributionKey,
 } from '../utils/admin-dashboard-sustainability.util';
 import type { AdminDashboardSustainabilityContributions } from './admin-dashboard-sustainability.types';
+
+/** Only CO₂e absolute MT is missing from schemas; waste MT comes from WM units. */
+const MISSING_ABSOLUTE_SOURCES = [
+  'co2EmissionsReduction MT: no CO₂e (MT) fields on manufacturing / process forms',
+];
 
 @Injectable()
 export class AdminDashboardSustainabilityService {
@@ -44,12 +51,12 @@ export class AdminDashboardSustainabilityService {
     private readonly productModel: Model<ProductDocument>,
     @InjectModel(ProcessMpManufacturingUnit.name)
     private readonly mpManufacturingUnitModel: Model<ProcessMpManufacturingUnitDocument>,
+    @InjectModel(ProcessWmManufacturingUnit.name)
+    private readonly wmManufacturingUnitModel: Model<ProcessWmManufacturingUnitDocument>,
     @InjectModel(RawMaterialsRecycledContent.name)
     private readonly recycledContentModel: Model<RawMaterialsRecycledContentDocument>,
     @InjectModel(RawMaterialsRecovery.name)
     private readonly recoveryModel: Model<RawMaterialsRecoveryDocument>,
-    @InjectModel(RawMaterialsRapidlyRenewableMaterials.name)
-    private readonly rapidlyRenewableModel: Model<RawMaterialsRapidlyRenewableMaterialsDocument>,
     @InjectModel(RawMaterialsUtilizationRmc.name)
     private readonly utilizationRmcModel: Model<RawMaterialsUtilizationRmcDocument>,
   ) {}
@@ -88,77 +95,81 @@ export class AdminDashboardSustainabilityService {
 
     const urnFilter = { urnNo: { $in: urnNos } };
 
-    const [
-      mpUnits,
-      recycledRows,
-      recoveryRows,
-      rapidlyRenewableRows,
-      utilizationRmcRows,
-    ] = await Promise.all([
-      this.mpManufacturingUnitModel.find(urnFilter).lean().exec(),
-      this.recycledContentModel.find(urnFilter).lean().exec(),
-      this.recoveryModel.find(urnFilter).lean().exec(),
-      this.rapidlyRenewableModel.find(urnFilter).lean().exec(),
-      this.utilizationRmcModel.find(urnFilter).lean().exec(),
-    ]);
+    const [mpUnits, wmUnits, recycledRows, recoveryRows, utilizationRmcRows] =
+      await Promise.all([
+        this.mpManufacturingUnitModel.find(urnFilter).lean().exec(),
+        this.wmManufacturingUnitModel.find(urnFilter).lean().exec(),
+        this.recycledContentModel.find(urnFilter).lean().exec(),
+        this.recoveryModel.find(urnFilter).lean().exec(),
+        this.utilizationRmcModel.find(urnFilter).lean().exec(),
+      ]);
 
-    const energySamples: number[] = [];
-    const waterSamples: number[] = [];
-    const recyclabilitySamples: number[] = [];
-    const carbonSamples: number[] = [];
+    const manufacturing = aggregateManufacturingSustainability(
+      mpUnits as Array<Record<string, unknown>>,
+    );
 
-    for (const unit of mpUnits) {
-      const sec = Number(unit.calculateBulkSec);
-      const stec = Number(unit.calculateBulkStec);
-      if (Number.isFinite(sec) && sec > 0) energySamples.push(sec);
-      if (Number.isFinite(stec) && stec > 0) energySamples.push(stec);
-
-      const swc = Number(unit.calculateBulkSwc);
-      if (Number.isFinite(swc) && swc > 0) waterSamples.push(swc);
-
-      const carbonScore = renewableCarbonScore(unit as Record<string, unknown>);
-      if (carbonScore !== null) carbonSamples.push(carbonScore);
-    }
-
+    // Fallback waste %: recycled/recovery content when WM reduction samples are empty.
+    const wasteFallbackPercents: number[] = [];
     for (const row of recycledRows) {
       const value = Number(row.yeardata3);
-      if (Number.isFinite(value) && value > 0) recyclabilitySamples.push(value);
+      if (Number.isFinite(value) && value > 0) wasteFallbackPercents.push(value);
     }
-
     for (const row of recoveryRows) {
       const value = Number(row.yeardata3);
-      if (Number.isFinite(value) && value > 0) recyclabilitySamples.push(value);
+      if (Number.isFinite(value) && value > 0) wasteFallbackPercents.push(value);
     }
-
     for (const row of utilizationRmcRows) {
       const value = maxRecycledPercentFromRmcRow(row as Record<string, unknown>);
-      if (value !== null) recyclabilitySamples.push(value);
+      if (value !== null) wasteFallbackPercents.push(value);
     }
 
-    for (const row of rapidlyRenewableRows) {
-      const value = Number(row.yeardata3);
-      if (Number.isFinite(value) && value > 0) carbonSamples.push(value);
-    }
+    const waste = aggregateWasteSustainability(
+      wmUnits as Array<Record<string, unknown>>,
+      wasteFallbackPercents,
+    );
 
-    const metrics: Record<
-      'energySaved' | 'waterSaved' | 'recyclability' | 'carbonOffset',
-      { percent: number; sampleCount: number }
+    const byKey: Record<
+      SustainabilityContributionKey,
+      {
+        percent: number;
+        sampleCount: number;
+        absoluteValue: number | null;
+      }
     > = {
       energySaved: {
-        percent: averagePositivePercent(energySamples),
-        sampleCount: energySamples.length,
+        percent: manufacturing.energyPercent,
+        sampleCount: manufacturing.energySampleCount,
+        absoluteValue:
+          manufacturing.energySavedGwh > 0
+            ? manufacturing.energySavedGwh
+            : null,
       },
       waterSaved: {
-        percent: averagePositivePercent(waterSamples),
-        sampleCount: waterSamples.length,
+        percent: manufacturing.waterPercent,
+        sampleCount: manufacturing.waterSampleCount,
+        absoluteValue:
+          manufacturing.waterSavedBillionLiters > 0
+            ? manufacturing.waterSavedBillionLiters
+            : null,
       },
-      recyclability: {
-        percent: averagePositivePercent(recyclabilitySamples),
-        sampleCount: recyclabilitySamples.length,
+      wasteReduction: {
+        percent: waste.wastePercent,
+        sampleCount: waste.wasteSampleCount,
+        absoluteValue: waste.wasteSavedMt > 0 ? waste.wasteSavedMt : null,
       },
-      carbonOffset: {
-        percent: averagePositivePercent(carbonSamples),
-        sampleCount: carbonSamples.length,
+      co2EmissionsReduction: {
+        // Percent from renewable-utilization score (legacy carbon proxy). Absolute MT unavailable.
+        percent: manufacturing.co2Percent,
+        sampleCount: manufacturing.co2SampleCount,
+        absoluteValue: null,
+      },
+      renewableEnergy: {
+        percent: manufacturing.renewablePercent,
+        sampleCount: manufacturing.renewableSampleCount,
+        absoluteValue:
+          manufacturing.renewableEnergyGwh > 0
+            ? manufacturing.renewableEnergyGwh
+            : null,
       },
     };
 
@@ -170,14 +181,22 @@ export class AdminDashboardSustainabilityService {
         certifiedUrns: urnNos.length,
         certifiedProducts: certifiedProducts.length,
       },
-      items: SUSTAINABILITY_CONTRIBUTION_DEFS.map((def) => ({
-        key: def.key,
-        label: def.label,
-        order: def.order,
-        color: def.color,
-        percent: roundContributionPercent(metrics[def.key].percent),
-        sampleCount: metrics[def.key].sampleCount,
-      })),
+      items: SUSTAINABILITY_CONTRIBUTION_DEFS.map((def) => {
+        const metric = byKey[def.key];
+        const absoluteValue = metric.absoluteValue;
+        return {
+          key: def.key,
+          label: def.label,
+          order: def.order,
+          color: def.color,
+          percent: roundContributionPercent(metric.percent),
+          sampleCount: metric.sampleCount,
+          absoluteValue,
+          absoluteUnit: def.absoluteUnit,
+          absoluteLabel: formatAbsoluteLabel(absoluteValue, def.absoluteUnit),
+        };
+      }),
+      missingAbsoluteSources: MISSING_ABSOLUTE_SOURCES,
     };
   }
 
@@ -197,7 +216,11 @@ export class AdminDashboardSustainabilityService {
         color: def.color,
         percent: 0,
         sampleCount: 0,
+        absoluteValue: null,
+        absoluteUnit: def.absoluteUnit,
+        absoluteLabel: null,
       })),
+      missingAbsoluteSources: MISSING_ABSOLUTE_SOURCES,
     };
   }
 }

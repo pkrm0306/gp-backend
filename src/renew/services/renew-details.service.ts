@@ -372,11 +372,16 @@ export class RenewDetailsService {
         .exec(),
     ]);
 
+    // Admin details may fall back to certified plants when the cycle is not in progress.
+    // In-progress vendor renew must not receive forged cert rows (allowCertFallback false).
     const mpUnits = await findRenewMpUnitsForRead(
       this.renewMpUnitModel,
       this.certMpUnitModel,
       urnNo,
       cycle,
+      {
+        allowCertFallback: cycle?.status !== RenewalCycleStatus.IN_PROGRESS,
+      },
     );
     const wmUnits = await findRenewWmUnitsForRead(
       this.renewWmUnitModel,

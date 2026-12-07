@@ -195,6 +195,10 @@ async function bootstrap() {
     new ExpressAdapter(server),
   );
 
+  // Do NOT enable blanket `trust proxy` / `app.set('trust proxy', true)`.
+  // Behind Nginx/ALB/Render, set trust proxy only to the specific hop count or
+  // upstream proxy IP(s). Never trust every public-internet client for X-Forwarded-*.
+
   const corsOrigins = buildCorsOrigins();
   app.enableCors({
     origin: (origin, callback) => {

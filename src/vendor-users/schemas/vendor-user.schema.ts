@@ -148,6 +148,9 @@ VendorUserSchema.pre('validate', function vendorUserManufacturerRules(next) {
   next();
 });
 
+/** Login hot path: exact email match across all user types (partial uniques below still enforce rules). */
+VendorUserSchema.index({ email: 1 });
+
 // Vendor/partner: unique email and phone per manufacturer.
 VendorUserSchema.index(
   { manufacturerId: 1, email: 1 },

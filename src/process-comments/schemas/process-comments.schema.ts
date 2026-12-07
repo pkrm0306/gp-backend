@@ -86,3 +86,6 @@ export class ProcessComments {
 
 export const ProcessCommentsSchema =
   SchemaFactory.createForClass(ProcessComments);
+
+/** URN process detail comments lookup */
+ProcessCommentsSchema.index({ urnNo: 1 });

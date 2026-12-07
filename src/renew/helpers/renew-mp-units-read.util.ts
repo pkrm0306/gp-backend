@@ -11,6 +11,16 @@ import { RenewalCycleDocument } from '../schemas/renewal-cycle.schema';
 import { buildRenewProcessHeaderFilter } from './renew-cycle-scope.util';
 import { formatRenewMpManufacturingUnitForDetails } from '../utils/renew-details-format.util';
 
+export type FindRenewMpUnitsForReadOptions = {
+  /**
+   * When true and the renew table has no substantive rows, fall back to certified
+   * `process_mp_manufacturing_units` (admin browse/review).
+   * Vendor renew list must keep this false so doc-only section saves do not
+   * hydrate certified plants as fake renew unit rows.
+   */
+  allowCertFallback?: boolean;
+};
+
 /** True when an MP unit row has a name and/or energy/water/production metrics. */
 export function isSubstantiveMpUnitProp(row: Record<string, unknown>): boolean {
   const name = String(row.unitName ?? row.unit_name ?? '').trim();
@@ -62,18 +72,19 @@ function pickSubstantiveFormatted(
 }
 
 /**
- * Load renewal MP units for read APIs. When the active cycle has no renew rows yet,
- * fall back to certified `process_mp_manufacturing_units` so admin certified browse /
- * review can show the last submitted manufacturing-unit metrics.
- * Empty cert shells (blank name, null metrics) are never returned — callers treat
- * those as "no units" and can fetch renew-by-URN separately.
+ * Load renewal MP units for read APIs.
+ * Returns only real `process_renew_mp_manufacturing_units` by default.
+ * Set `allowCertFallback: true` for admin browse/review when renew rows are empty.
+ * Empty cert shells (blank name, null metrics) are never returned.
  */
 export async function findRenewMpUnitsForRead(
   renewMpModel: Model<ProcessRenewMpManufacturingUnitDocument>,
   certMpModel: Model<ProcessMpManufacturingUnitDocument>,
   urnNo: string,
   cycle: RenewalCycleDocument | null,
+  options?: FindRenewMpUnitsForReadOptions,
 ): Promise<Array<Record<string, unknown>>> {
+  const allowCertFallback = options?.allowCertFallback === true;
   const trimmedUrn = urnNo.trim();
   const cycleFilter = buildRenewProcessHeaderFilter(trimmedUrn, cycle);
 
@@ -113,6 +124,10 @@ export async function findRenewMpUnitsForRead(
     .exec();
   substantive = pickSubstantiveFormatted(rows);
   if (substantive.length > 0) return substantive;
+
+  if (!allowCertFallback) {
+    return [];
+  }
 
   rows = await certMpModel
     .find({ urnNo: trimmedUrn })

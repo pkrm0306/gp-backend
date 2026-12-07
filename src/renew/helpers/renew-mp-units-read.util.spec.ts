@@ -13,7 +13,7 @@ describe('findRenewMpUnitsForRead', () => {
     } as any;
   }
 
-  it('falls back to certified MP units when renew rows are empty', async () => {
+  it('does not fall back to certified MP units by default (vendor list)', async () => {
     const renewMp = mockModel([]);
     const certMp = mockModel([
       {
@@ -31,8 +31,34 @@ describe('findRenewMpUnitsForRead', () => {
       { _id: 'cycle1', cycleNo: 1 } as any,
     );
 
+    expect(rows).toHaveLength(0);
+    expect(certMp.find).not.toHaveBeenCalled();
+  });
+
+  it('falls back to certified MP units when allowCertFallback is true', async () => {
+    const renewMp = mockModel([]);
+    const certMp = mockModel([
+      {
+        processMpManufacturingUnitId: 7,
+        urnNo: 'URN-1',
+        unitName: 'Plant A',
+        ecdProductionYear3: 100,
+      },
+    ]);
+
+    const rows = await findRenewMpUnitsForRead(
+      renewMp,
+      certMp,
+      'URN-1',
+      { _id: 'cycle1', cycleNo: 1 } as any,
+      { allowCertFallback: true },
+    );
+
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.unitName ?? rows[0]?.processMpManufacturingUnitId).toBeTruthy();
+    expect(rows[0]?.unitName).toBe('Plant A');
+    expect(rows[0]?.processMpManufacturingUnitId).toBe(7);
+    // Cert fallback must not forge a renew id
+    expect(rows[0]?.processRenewMpManufacturingUnitId).toBeUndefined();
     expect(certMp.find).toHaveBeenCalled();
   });
 
@@ -54,6 +80,7 @@ describe('findRenewMpUnitsForRead', () => {
     );
 
     expect(rows).toHaveLength(1);
+    expect(rows[0]?.processRenewMpManufacturingUnitId).toBe(3);
     expect(certMp.find).not.toHaveBeenCalled();
   });
 
@@ -110,7 +137,7 @@ describe('findRenewMpUnitsForRead', () => {
     expect(certMp.find).not.toHaveBeenCalled();
   });
 
-  it('does not return empty-shell cert rows', async () => {
+  it('does not return empty-shell cert rows even with allowCertFallback', async () => {
     const renewMp = mockModel([]);
     const certMp = mockModel([
       {
@@ -126,6 +153,7 @@ describe('findRenewMpUnitsForRead', () => {
       certMp,
       'URN-1',
       { _id: 'cycle1', cycleNo: 2 } as any,
+      { allowCertFallback: true },
     );
 
     expect(rows).toHaveLength(0);

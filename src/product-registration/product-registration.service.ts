@@ -408,10 +408,31 @@ export class ProductRegistrationService implements OnModuleInit {
     const ttl = parseInt(
       this.configService.get<string>('PRODUCT_LIST_CACHE_TTL_SECONDS') ||
       this.configService.get<string>('CACHE_TTL_SECONDS') ||
-      '60',
+      '90',
       10,
     );
-    return Number.isFinite(ttl) && ttl > 0 ? ttl : 60;
+    return Number.isFinite(ttl) && ttl > 0 ? ttl : 90;
+  }
+
+  /**
+   * Coalesce concurrent identical admin list aggregations (Strict Mode double-mount,
+   * dual FE callers with the same payload) so only one Mongo facet runs per key.
+   */
+  private readonly adminListInflight = new Map<string, Promise<unknown>>();
+
+  private async runAdminListInflight<T>(
+    cacheKey: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const existing = this.adminListInflight.get(cacheKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+    const promise = run().finally(() => {
+      this.adminListInflight.delete(cacheKey);
+    });
+    this.adminListInflight.set(cacheKey, promise);
+    return promise;
   }
 
   private resolveVendorListProductStatuses(
@@ -700,7 +721,8 @@ export class ProductRegistrationService implements OnModuleInit {
           .sort();
         return ids.length ? ids.join(',') : null;
       })(),
-      v: 18,
+      // v19: lean count facets (no plants/geo on statusCounts / totals paths).
+      v: 19,
     };
     return this.redisService.buildKey(
       'products',
@@ -9642,6 +9664,12 @@ export class ProductRegistrationService implements OnModuleInit {
       requirePublicWebsiteManufacturerVisibility?: boolean;
       usePublicWebsiteProductVisibility?: boolean;
       scopedProductIds?: number[] | null;
+      /**
+       * When false, skip product_plants → states/countries joins.
+       * Use for facet count/total branches and URN summary (plants are loaded
+       * only for the paginated data rows that need plantDetails).
+       */
+      includePlantsLookup?: boolean;
     },
   ): {
     page: number;
@@ -9837,8 +9865,9 @@ export class ProductRegistrationService implements OnModuleInit {
         $match: { 'category.sector': { $in: sectorFilterIds } },
       });
     }
-    basePipeline.push(
-      {
+    const includePlantsLookup = options?.includePlantsLookup !== false;
+    if (includePlantsLookup) {
+      basePipeline.push({
         $lookup: {
           from: 'product_plants',
           let: { pid: '$_id' },
@@ -9911,7 +9940,11 @@ export class ProductRegistrationService implements OnModuleInit {
           ],
           as: 'plants',
         },
-      },
+      });
+    } else {
+      basePipeline.push({ $addFields: { plants: [] } });
+    }
+    basePipeline.push(
       {
         $lookup: {
           from: 'sectors',
@@ -10033,6 +10066,20 @@ export class ProductRegistrationService implements OnModuleInit {
       );
     }
 
+    return this.runAdminListInflight(cacheKey, () =>
+      this.executeAdminListProductsGroupedByManufacturer(
+        dto,
+        scopedProductIds,
+        cacheKey,
+      ),
+    );
+  }
+
+  private async executeAdminListProductsGroupedByManufacturer(
+    dto: AdminListProductsDto,
+    scopedProductIds: number[] | null,
+    cacheKey: string,
+  ) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
 
@@ -10058,7 +10105,17 @@ export class ProductRegistrationService implements OnModuleInit {
       manufacturerSortField,
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
+      includePlantsLookup: true,
     });
+    // Counts/totals do not need plantDetails — skip plants→geo joins (major cost).
+    const { rowBase: leanRowBase } = this.buildAdminListRowBase(
+      dto,
+      locationProductIds,
+      {
+        scopedProductIds,
+        includePlantsLookup: false,
+      },
+    );
 
     const manufacturerGroupPipeline: any[] = [
       ...rowBase,
@@ -10150,6 +10207,25 @@ export class ProductRegistrationService implements OnModuleInit {
       { $sort: { [manufacturerSortField]: sortOrder } },
     ];
 
+    // Manufacturer count only — no plant payloads in intermediate $group docs.
+    const manufacturerTotalPipeline: any[] = [
+      ...leanRowBase,
+      {
+        $group: {
+          _id: { manufacturerId: '$manufacturerId', urnNo: '$urnNo' },
+          manufacturer_id: { $first: '$manufacturerId' },
+          createdDate: { $min: '$createdDate' },
+        },
+      },
+      {
+        $group: {
+          _id: '$_id.manufacturerId',
+          sortKey: { $max: '$createdDate' },
+        },
+      },
+      { $count: 'count' },
+    ];
+
     const facetResult = await this.productModel
       .aggregate([
         {
@@ -10171,14 +10247,14 @@ export class ProductRegistrationService implements OnModuleInit {
                 },
               },
             ],
-            total: [...manufacturerGroupPipeline, { $count: 'count' }],
-            eoiTotal: [...rowBase, { $count: 'count' }],
+            total: manufacturerTotalPipeline,
+            eoiTotal: [...leanRowBase, { $count: 'count' }],
             byStatus: [
-              ...rowBase,
+              ...leanRowBase,
               { $group: { _id: '$productStatus', count: { $sum: 1 } } },
             ],
             expired: [
-              ...rowBase,
+              ...leanRowBase,
               { $match: matchExpiredProducts(now) },
               { $count: 'count' },
             ],
@@ -10264,6 +10340,16 @@ export class ProductRegistrationService implements OnModuleInit {
       );
     }
 
+    return this.runAdminListInflight(cacheKey, () =>
+      this.executeAdminListProductsGroupedByUrn(dto, scopedProductIds, cacheKey),
+    );
+  }
+
+  private async executeAdminListProductsGroupedByUrn(
+    dto: AdminListProductsDto,
+    scopedProductIds: number[] | null,
+    cacheKey: string,
+  ) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
 
@@ -10281,6 +10367,7 @@ export class ProductRegistrationService implements OnModuleInit {
       };
     }
 
+    // URN summary + counts never need plantDetails; plants load only for page EOIs.
     const {
       skip,
       sortOrder,
@@ -10290,6 +10377,7 @@ export class ProductRegistrationService implements OnModuleInit {
       urnSortField,
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
+      includePlantsLookup: false,
     });
     const sortField = urnSortField;
     const sectorFilterIds = this.resolveAdminListSectorIds(dto);

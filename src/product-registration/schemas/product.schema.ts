@@ -200,3 +200,7 @@ ProductSchema.index({
   manufacturerId: 1,
   productStatus: 1,
 });
+/** Admin certified date-range filters on POST /admin/products/list */
+ProductSchema.index({ is_deleted: 1, productStatus: 1, certifiedDate: -1 });
+/** Rejected-list month buckets (rejectedAt with updatedDate fallback still uses $expr) */
+ProductSchema.index({ is_deleted: 1, productStatus: 1, rejectedAt: -1 });

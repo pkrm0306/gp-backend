@@ -73,3 +73,7 @@ export const ProductPlantSchema = SchemaFactory.createForClass(ProductPlant);
 
 ProductPlantSchema.index({ productId: 1, is_deleted: 1 });
 ProductPlantSchema.index({ manufacturerId: 1, is_deleted: 1 });
+/** Admin list location prefilter (country / state / city) */
+ProductPlantSchema.index({ countryId: 1, is_deleted: 1 });
+ProductPlantSchema.index({ stateId: 1, is_deleted: 1 });
+ProductPlantSchema.index({ is_deleted: 1, city: 1 });

@@ -7,7 +7,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
@@ -975,13 +975,14 @@ export class AuthService {
     // subject to RBAC_CACHE_TTL_SECONDS. Refresh the access token to pick up identity changes faster if needed.
 
     const accessToken = this.jwtService.sign(payload, {
-      expiresIn: this.configService.get<string>('JWT_EXPIRES_IN') || '24h',
+      expiresIn: (this.configService.get<string>('JWT_EXPIRES_IN') ||
+        '24h') as JwtSignOptions['expiresIn'],
       jwtid: accessTokenJti,
     });
 
     const refreshToken = this.jwtService.sign(payload, {
-      expiresIn:
-        this.configService.get<string>('JWT_REFRESH_EXPIRES_IN') || '24h',
+      expiresIn: (this.configService.get<string>('JWT_REFRESH_EXPIRES_IN') ||
+        '24h') as JwtSignOptions['expiresIn'],
       jwtid: refreshTokenJti,
     });
 
@@ -1238,13 +1239,14 @@ export class AuthService {
     const accessTokenJti = crypto.randomUUID();
     const newRefreshTokenJti = crypto.randomUUID();
     const accessToken = this.jwtService.sign(newPayload, {
-      expiresIn: this.configService.get<string>('JWT_EXPIRES_IN') || '24h',
+      expiresIn: (this.configService.get<string>('JWT_EXPIRES_IN') ||
+        '24h') as JwtSignOptions['expiresIn'],
       jwtid: accessTokenJti,
     });
 
     const refreshToken = this.jwtService.sign(newPayload, {
-      expiresIn:
-        this.configService.get<string>('JWT_REFRESH_EXPIRES_IN') || '24h',
+      expiresIn: (this.configService.get<string>('JWT_REFRESH_EXPIRES_IN') ||
+        '24h') as JwtSignOptions['expiresIn'],
       jwtid: newRefreshTokenJti,
     });
 

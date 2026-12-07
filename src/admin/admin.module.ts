@@ -89,6 +89,10 @@ import {
   ProcessMpManufacturingUnitSchema,
 } from '../process-mp-manufacturing-units/schemas/process-mp-manufacturing-unit.schema';
 import {
+  ProcessWmManufacturingUnit,
+  ProcessWmManufacturingUnitSchema,
+} from '../process-wm-manufacturing-units/schemas/process-wm-manufacturing-unit.schema';
+import {
   RawMaterialsRecycledContent,
   RawMaterialsRecycledContentSchema,
 } from '../raw-materials-recycled-content/schemas/raw-materials-recycled-content.schema';
@@ -151,6 +155,7 @@ import {
         schema: VendorProductChangeRequestSchema,
       },
       { name: ProcessMpManufacturingUnit.name, schema: ProcessMpManufacturingUnitSchema },
+      { name: ProcessWmManufacturingUnit.name, schema: ProcessWmManufacturingUnitSchema },
       { name: RawMaterialsRecycledContent.name, schema: RawMaterialsRecycledContentSchema },
       { name: RawMaterialsRecovery.name, schema: RawMaterialsRecoverySchema },
       {

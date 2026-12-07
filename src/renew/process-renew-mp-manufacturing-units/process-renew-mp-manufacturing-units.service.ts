@@ -262,11 +262,13 @@ export class ProcessRenewMpManufacturingUnitsService {
       trimmedUrn,
       renewalCycleId,
     );
+    // Vendor renew list — never hydrate certified plants as renew unit rows.
     return findRenewMpUnitsForRead(
       this.model,
       this.certMpUnitModel,
       trimmedUrn,
       cycle,
+      { allowCertFallback: false },
     );
   }
 

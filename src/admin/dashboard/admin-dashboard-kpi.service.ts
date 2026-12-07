@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, type PipelineStage } from 'mongoose';
 import {
   Product,
   ProductDocument,
@@ -115,15 +115,18 @@ export class AdminDashboardKpiService {
     const [
       manufacturerFacet,
       productWidgets,
+      manufacturerCertCounts,
       activeUrnCount,
       renewalsDue,
       pendingPayments,
       collections,
+      revenueByType,
     ] = await Promise.all([
       this.aggregateManufacturerFacet(manufacturerMatch),
       this.dashboardStatsService.getProductWidgetStats(filters, {
         applyDateRange: true,
       }),
+      this.aggregateManufacturerCertificationCounts(productMatch),
       this.productModel
         .aggregate<{ count: number }>([
           {
@@ -142,6 +145,7 @@ export class AdminDashboardKpiService {
       this.productModel.countDocuments(renewMatch).exec(),
       this.paymentDetailsModel.countDocuments(pendingPaymentMatch).exec(),
       this.aggregatePaidCollectionBuckets(paymentVendorScope, now, filters),
+      this.aggregatePaidRevenueByType(paymentVendorScope, filters),
     ]);
 
     // Align with Un-certified list banner: Pending = status 0, Submitted = status 1.
@@ -165,6 +169,20 @@ export class AdminDashboardKpiService {
         format: 'number',
         href: '/vendors/verified',
         sparkline: this.buildSparkline(manufacturerFacet.verifiedActive),
+        breakdown: [
+          {
+            key: 'certifiedManufacturers',
+            label: 'Certified manufacturers',
+            value: manufacturerCertCounts.certified,
+            href: '/products/certified',
+          },
+          {
+            key: 'inProgressManufacturers',
+            label: 'In-progress certification',
+            value: manufacturerCertCounts.inProgress,
+            href: '/products/un-certified',
+          },
+        ],
       },
       {
         key: 'activeUrns',
@@ -178,13 +196,33 @@ export class AdminDashboardKpiService {
       },
       {
         key: 'registeredProducts',
-        label: 'Registered Products',
+        label: 'Total Products',
         value: registeredProducts,
         changePercent: 0,
         higherIsBetter: true,
         format: 'number',
         href: '/products/un-certified',
         sparkline: this.buildSparkline(registeredProducts),
+        breakdown: [
+          {
+            key: 'certifiedProducts',
+            label: 'Certified products',
+            value: productWidgets.statusCounts.certified,
+            href: '/products/certified',
+          },
+          {
+            key: 'uncertifiedProducts',
+            label: 'Uncertified products',
+            value: productWidgets.statusCounts.uncertified,
+            href: '/products/un-certified',
+          },
+          {
+            key: 'rejectedProducts',
+            label: 'Rejected products',
+            value: productWidgets.statusCounts.rejected,
+            href: '/products/rejected',
+          },
+        ],
       },
       {
         key: 'certifiedProducts',
@@ -245,6 +283,26 @@ export class AdminDashboardKpiService {
         format: 'currency',
         href: '/payment-history',
         sparkline: collections.sparkline,
+        breakdown: [
+          {
+            key: 'registrationRevenue',
+            label: 'Registration revenue',
+            value: revenueByType.registration,
+            href: '/payment-history?paymentType=registration',
+          },
+          {
+            key: 'certificationRevenue',
+            label: 'Certification revenue',
+            value: revenueByType.certification,
+            href: '/payment-history?paymentType=certification',
+          },
+          {
+            key: 'renewalRevenue',
+            label: 'Renewal revenue',
+            value: revenueByType.renewal,
+            href: '/payment-history?paymentType=renew',
+          },
+        ],
       },
       {
         key: 'todaysCollection',
@@ -772,6 +830,113 @@ export class AdminDashboardKpiService {
       monthChangePercent: this.percentChange(month, prevMonth),
       yearChangePercent: this.percentChange(year, prevYear),
       sparkline,
+    };
+  }
+
+  /**
+   * Distinct manufacturers with certified products vs in-progress (pending/submitted) products.
+   */
+  private async aggregateManufacturerCertificationCounts(
+    productMatch: Record<string, unknown>,
+  ): Promise<{ certified: number; inProgress: number }> {
+    const rows = await this.productModel
+      .aggregate<{
+        certified: { count: number }[];
+        inProgress: { count: number }[];
+      }>([
+        {
+          $match: {
+            ...productMatch,
+            manufacturerId: { $exists: true, $ne: null },
+          },
+        },
+        {
+          $facet: {
+            certified: [
+              { $match: { productStatus: PRODUCT_STATUS_CERTIFIED } },
+              { $group: { _id: '$manufacturerId' } },
+              { $count: 'count' },
+            ],
+            inProgress: [
+              {
+                $match: {
+                  productStatus: {
+                    $in: [PRODUCT_STATUS_PENDING, PRODUCT_STATUS_SUBMITTED],
+                  },
+                },
+              },
+              { $group: { _id: '$manufacturerId' } },
+              { $count: 'count' },
+            ],
+          },
+        },
+      ])
+      .exec();
+
+    const payload = rows[0];
+    return {
+      certified: payload?.certified?.[0]?.count ?? 0,
+      inProgress: payload?.inProgress?.[0]?.count ?? 0,
+    };
+  }
+
+  /** Paid quoteAmount totals split by paymentType (registration / certification / renew). */
+  private async aggregatePaidRevenueByType(
+    vendorScope: Record<string, unknown>,
+    filters: ResolvedDashboardFilters,
+  ): Promise<{
+    registration: number;
+    certification: number;
+    renewal: number;
+  }> {
+    const pipeline: PipelineStage[] = [
+      {
+        $match: {
+          paymentStatus: PAYMENT_STATUS_PAID,
+          ...vendorScope,
+        },
+      },
+      {
+        $addFields: {
+          revenueDate: paymentRevenueRecognitionDateExpr(),
+          paymentTypeNorm: {
+            $toLower: { $ifNull: ['$paymentType', ''] },
+          },
+        },
+      },
+    ];
+
+    if (filters.dateRange) {
+      pipeline.push({
+        $match: {
+          revenueDate: {
+            $gte: filters.dateRange.from,
+            $lte: filters.dateRange.to,
+          },
+        },
+      });
+    }
+
+    pipeline.push({
+      $group: {
+        _id: '$paymentTypeNorm',
+        amount: { $sum: { $ifNull: ['$quoteAmount', 0] } },
+      },
+    });
+
+    const rows = await this.paymentDetailsModel
+      .aggregate<{ _id: string; amount: number }>(pipeline)
+      .exec();
+
+    const byType = new Map<string, number>();
+    for (const row of rows) {
+      byType.set(String(row._id ?? '').trim(), roundRevenueAmount(row.amount ?? 0));
+    }
+
+    return {
+      registration: byType.get('registration') ?? 0,
+      certification: byType.get('certification') ?? 0,
+      renewal: byType.get('renew') ?? byType.get('renewal') ?? 0,
     };
   }
 

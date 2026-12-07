@@ -1,10 +1,33 @@
 import {
   buildPerformanceSection,
   dedupeRenewDocuments,
+  formatRenewMpManufacturingUnitForDetails,
   mergeRenewDocumentSources,
   resolveRenewPerformanceTestReportRows,
   spreadProductPerformanceToDetailRows,
 } from './renew-details-format.util';
+
+describe('formatRenewMpManufacturingUnitForDetails', () => {
+  it('does not forge processRenewMpManufacturingUnitId from cert id', () => {
+    const formatted = formatRenewMpManufacturingUnitForDetails({
+      processMpManufacturingUnitId: 7,
+      unitName: 'Plant A',
+      urnNo: 'URN-1',
+    });
+    expect(formatted.processMpManufacturingUnitId).toBe(7);
+    expect(formatted.processRenewMpManufacturingUnitId).toBeUndefined();
+  });
+
+  it('keeps real renew ids on renew-table rows', () => {
+    const formatted = formatRenewMpManufacturingUnitForDetails({
+      processRenewMpManufacturingUnitId: 19,
+      unitName: 'Renew Plant',
+      urnNo: 'URN-1',
+    });
+    expect(formatted.processRenewMpManufacturingUnitId).toBe(19);
+    expect(formatted.processMpManufacturingUnitId).toBe(19);
+  });
+});
 
 describe('renew-details-format.util documents', () => {
   it('mergeRenewDocumentSources dedupes by productDocumentId', () => {

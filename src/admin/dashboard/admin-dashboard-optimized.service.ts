@@ -1095,16 +1095,22 @@ export class AdminDashboardOptimizedService {
 
   /**
    * Latest actionable updates as **per-URN** rows (not aggregated group counts).
-   * Categories: recent URN applications (urnStatus 0), payment approval pending, form validation (urnStatus 3).
+   * Categories (fair-mixed so one type cannot fill the panel):
+   * - paymentApprovalPending (registration + renewal payments with proof)
+   * - renewalPending (certified URNs inside 90-day renew-eligibility / expiring window)
+   * - documentVerificationPending (registration form urnStatus=3 + renewal docs 15/17)
+   * - recentUrnRegistration (new applications urnStatus=0)
    */
   private async loadUrnSmartAlerts(
     filters: ResolvedDashboardFilters,
-    perCategoryLimit = 5,
-    maxAlerts = 5,
+    perCategoryLimit = 3,
+    maxAlerts = 8,
   ): Promise<DashboardSmartAlert[]> {
     const now = new Date();
     const snapshot = buildProductSnapshotMatch(filters, now);
     const paymentIds = resolveManufacturerScopeIds(filters);
+    const thresholdDate = renewEligibilityThresholdDate(now);
+    const dayMs = 1000 * 60 * 60 * 24;
 
     const recentUrnMatch: Record<string, unknown> = {
       ...snapshot,
@@ -1115,13 +1121,33 @@ export class AdminDashboardOptimizedService {
       urnStatus: 0,
     };
 
-    const formValidationMatch: Record<string, unknown> = {
+    const registrationDocMatch: Record<string, unknown> = {
       ...snapshot,
       productStatus: {
         $in: [PRODUCT_STATUS_PENDING, PRODUCT_STATUS_SUBMITTED],
       },
       urnNo: { $exists: true, $nin: [null, ''] },
       urnStatus: 3,
+    };
+
+    const renewalDocMatch: Record<string, unknown> = {
+      ...snapshot,
+      productStatus: PRODUCT_STATUS_CERTIFIED,
+      productType: 0,
+      urnNo: { $exists: true, $nin: [null, ''] },
+      urnStatus: { $in: [15, 17] },
+    };
+
+    const renewalPendingMatch: Record<string, unknown> = {
+      ...snapshot,
+      productStatus: PRODUCT_STATUS_CERTIFIED,
+      urnNo: { $exists: true, $nin: [null, ''] },
+      validtillDate: {
+        $exists: true,
+        $ne: null,
+        $gte: now,
+        $lte: thresholdDate,
+      },
     };
 
     const paymentMatch: Record<string, unknown> = {
@@ -1137,53 +1163,70 @@ export class AdminDashboardOptimizedService {
       ...(paymentIds ? { vendorId: { $in: paymentIds } } : {}),
     };
 
-    const [recentUrns, pendingPayments, formValidationUrns] = await Promise.all([
-      this.productModel
-        .aggregate<{
-          urnNo: string;
-          manufacturerName?: string;
-          updatedAt?: Date;
-          totalEoi: number;
-        }>([
-          { $match: recentUrnMatch },
-          { $sort: { updatedDate: -1, createdDate: -1 } },
-          {
-            $group: {
-              _id: '$urnNo',
-              urnNo: { $first: '$urnNo' },
-              manufacturerId: { $first: '$manufacturerId' },
-              updatedAt: {
-                $max: { $ifNull: ['$updatedDate', '$createdDate'] },
-              },
-              totalEoi: { $sum: 1 },
-            },
+    const urnGroupLookupPipeline = (
+      match: Record<string, unknown>,
+      sortByValidTillAsc = false,
+    ) => [
+      { $match: match },
+      { $sort: { updatedDate: -1 as const, createdDate: -1 as const } },
+      {
+        $group: {
+          _id: '$urnNo',
+          urnNo: { $first: '$urnNo' },
+          manufacturerId: { $first: '$manufacturerId' },
+          updatedAt: {
+            $max: { $ifNull: ['$updatedDate', '$createdDate'] },
           },
-          { $sort: { updatedAt: -1 } },
-          { $limit: perCategoryLimit },
-          {
-            $lookup: {
-              from: 'manufacturers',
-              localField: 'manufacturerId',
-              foreignField: '_id',
-              as: 'manufacturer',
-            },
+          validtillDate: { $min: '$validtillDate' },
+          totalEoi: { $sum: 1 },
+        },
+      },
+      sortByValidTillAsc
+        ? { $sort: { validtillDate: 1 as const } }
+        : { $sort: { updatedAt: -1 as const } },
+      { $limit: perCategoryLimit },
+      {
+        $lookup: {
+          from: 'manufacturers',
+          localField: 'manufacturerId',
+          foreignField: '_id',
+          as: 'manufacturer',
+        },
+      },
+      {
+        $project: {
+          urnNo: 1,
+          updatedAt: 1,
+          validtillDate: 1,
+          totalEoi: 1,
+          manufacturerName: {
+            $ifNull: [
+              { $arrayElemAt: ['$manufacturer.manufacturerName', 0] },
+              { $arrayElemAt: ['$manufacturer.vendor_name', 0] },
+            ],
           },
-          {
-            $project: {
-              urnNo: 1,
-              updatedAt: 1,
-              totalEoi: 1,
-              manufacturerName: {
-                $ifNull: [
-                  { $arrayElemAt: ['$manufacturer.manufacturerName', 0] },
-                  { $arrayElemAt: ['$manufacturer.vendor_name', 0] },
-                ],
-              },
-            },
-          },
-        ])
-        .exec(),
+        },
+      },
+    ];
 
+    type UrnAlertRow = {
+      urnNo: string;
+      manufacturerName?: string;
+      updatedAt?: Date;
+      validtillDate?: Date;
+      totalEoi: number;
+    };
+
+    const [
+      recentUrns,
+      pendingPayments,
+      registrationDocUrns,
+      renewalDocUrns,
+      renewalPendingUrns,
+    ] = await Promise.all([
+      this.productModel
+        .aggregate<UrnAlertRow>(urnGroupLookupPipeline(recentUrnMatch))
+        .exec(),
       this.paymentDetailsModel
         .aggregate<{
           urnNo: string;
@@ -1213,51 +1256,16 @@ export class AdminDashboardOptimizedService {
           { $limit: perCategoryLimit },
         ])
         .exec(),
-
       this.productModel
-        .aggregate<{
-          urnNo: string;
-          manufacturerName?: string;
-          updatedAt?: Date;
-          totalEoi: number;
-        }>([
-          { $match: formValidationMatch },
-          { $sort: { updatedDate: -1, createdDate: -1 } },
-          {
-            $group: {
-              _id: '$urnNo',
-              urnNo: { $first: '$urnNo' },
-              manufacturerId: { $first: '$manufacturerId' },
-              updatedAt: {
-                $max: { $ifNull: ['$updatedDate', '$createdDate'] },
-              },
-              totalEoi: { $sum: 1 },
-            },
-          },
-          { $sort: { updatedAt: -1 } },
-          { $limit: perCategoryLimit },
-          {
-            $lookup: {
-              from: 'manufacturers',
-              localField: 'manufacturerId',
-              foreignField: '_id',
-              as: 'manufacturer',
-            },
-          },
-          {
-            $project: {
-              urnNo: 1,
-              updatedAt: 1,
-              totalEoi: 1,
-              manufacturerName: {
-                $ifNull: [
-                  { $arrayElemAt: ['$manufacturer.manufacturerName', 0] },
-                  { $arrayElemAt: ['$manufacturer.vendor_name', 0] },
-                ],
-              },
-            },
-          },
-        ])
+        .aggregate<UrnAlertRow>(urnGroupLookupPipeline(registrationDocMatch))
+        .exec(),
+      this.productModel
+        .aggregate<UrnAlertRow>(urnGroupLookupPipeline(renewalDocMatch))
+        .exec(),
+      this.productModel
+        .aggregate<UrnAlertRow>(
+          urnGroupLookupPipeline(renewalPendingMatch, true),
+        )
         .exec(),
     ]);
 
@@ -1266,29 +1274,7 @@ export class AdminDashboardOptimizedService {
       .filter((id): id is Types.ObjectId => !!id);
     const manufacturerMap = await this.loadManufacturerNameMap(paymentVendorIds);
 
-    const alerts: DashboardSmartAlert[] = [];
-
-    for (const row of recentUrns) {
-      const urnNo = String(row.urnNo ?? '').trim();
-      if (!urnNo) continue;
-      const mfr = String(row.manufacturerName ?? 'Unknown').trim() || 'Unknown';
-      const eoiCount = Number(row.totalEoi ?? 0);
-      const ts = row.updatedAt
-        ? new Date(row.updatedAt).toISOString()
-        : now.toISOString();
-      alerts.push({
-        id: `alert-urn-registration-${urnNo}`,
-        key: 'recentUrnRegistration',
-        title: `New URN · ${urnNo}`,
-        message: `${mfr}${eoiCount > 0 ? ` · ${eoiCount} EOI${eoiCount === 1 ? '' : 's'}` : ''} awaiting admin approval.`,
-        severity: 'warning',
-        timestamp: ts,
-        actionLabel: 'Open URN',
-        href: `/products/un-certified/urn/${encodeURIComponent(urnNo)}`,
-        count: eoiCount || undefined,
-      });
-    }
-
+    const paymentAlerts: DashboardSmartAlert[] = [];
     for (const row of pendingPayments) {
       const urnNo = String(row.urnNo ?? '').trim();
       if (!urnNo) continue;
@@ -1297,18 +1283,20 @@ export class AdminDashboardOptimizedService {
       const mfr = mfrDoc?.manufacturerName ?? mfrDoc?.vendor_name ?? 'Unknown';
       const feeType = this.formatPaymentType(row.paymentType);
       const amount = Number(row.quoteAmount ?? 0);
-      const ts = row.updatedDate ?? row.createdDate
-        ? new Date((row.updatedDate ?? row.createdDate) as Date).toISOString()
-        : now.toISOString();
+      const ts =
+        row.updatedDate ?? row.createdDate
+          ? new Date((row.updatedDate ?? row.createdDate) as Date).toISOString()
+          : now.toISOString();
       const paymentTypeKey = String(row.paymentType ?? '').trim().toLowerCase();
-      const href =
-        paymentTypeKey === 'renew' || paymentTypeKey === 'renewal'
-          ? `/products/renew/urn/${encodeURIComponent(urnNo)}`
-          : `/products/un-certified/urn/${encodeURIComponent(urnNo)}`;
-      alerts.push({
+      const isRenewal =
+        paymentTypeKey === 'renew' || paymentTypeKey === 'renewal';
+      const href = isRenewal
+        ? `/products/renew/urn/${encodeURIComponent(urnNo)}`
+        : `/products/un-certified/urn/${encodeURIComponent(urnNo)}`;
+      paymentAlerts.push({
         id: `alert-urn-payment-${urnNo}-${paymentTypeKey || 'payment'}`,
         key: 'paymentApprovalPending',
-        title: `Payment pending · ${urnNo}`,
+        title: `${isRenewal ? 'Renewal payment pending' : 'Payment pending'} · ${urnNo}`,
         message: `${mfr} · ${feeType}${amount > 0 ? ` · ₹${amount.toLocaleString('en-IN')}` : ''} awaiting approval.`,
         severity: 'critical',
         timestamp: ts,
@@ -1317,7 +1305,39 @@ export class AdminDashboardOptimizedService {
       });
     }
 
-    for (const row of formValidationUrns) {
+    const renewalAlerts: DashboardSmartAlert[] = [];
+    for (const row of renewalPendingUrns) {
+      const urnNo = String(row.urnNo ?? '').trim();
+      if (!urnNo) continue;
+      const mfr = String(row.manufacturerName ?? 'Unknown').trim() || 'Unknown';
+      const validTill = row.validtillDate ? new Date(row.validtillDate) : null;
+      const daysLeft =
+        validTill && !Number.isNaN(validTill.getTime())
+          ? Math.max(0, Math.ceil((validTill.getTime() - now.getTime()) / dayMs))
+          : null;
+      const ts = validTill
+        ? validTill.toISOString()
+        : row.updatedAt
+          ? new Date(row.updatedAt).toISOString()
+          : now.toISOString();
+      renewalAlerts.push({
+        id: `alert-urn-renewal-${urnNo}`,
+        key: 'renewalPending',
+        title: `Renewal pending · ${urnNo}`,
+        message:
+          daysLeft != null
+            ? `${mfr} · certificate expires in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (renew window).`
+            : `${mfr} · certificate in renew eligibility window.`,
+        severity: daysLeft != null && daysLeft <= 30 ? 'critical' : 'warning',
+        timestamp: ts,
+        actionLabel: 'Open renew',
+        href: `/products/renew/urn/${encodeURIComponent(urnNo)}`,
+        count: daysLeft ?? undefined,
+      });
+    }
+
+    const documentAlerts: DashboardSmartAlert[] = [];
+    for (const row of registrationDocUrns) {
       const urnNo = String(row.urnNo ?? '').trim();
       if (!urnNo) continue;
       const mfr = String(row.manufacturerName ?? 'Unknown').trim() || 'Unknown';
@@ -1325,10 +1345,10 @@ export class AdminDashboardOptimizedService {
       const ts = row.updatedAt
         ? new Date(row.updatedAt).toISOString()
         : now.toISOString();
-      alerts.push({
-        id: `alert-urn-form-${urnNo}`,
-        key: 'formValidationPending',
-        title: `Form validation · ${urnNo}`,
+      documentAlerts.push({
+        id: `alert-urn-doc-reg-${urnNo}`,
+        key: 'documentVerificationPending',
+        title: `Document verification · ${urnNo}`,
         message: `${mfr}${eoiCount > 0 ? ` · ${eoiCount} product form${eoiCount === 1 ? '' : 's'}` : ''} submitted for review.`,
         severity: 'warning',
         timestamp: ts,
@@ -1337,15 +1357,114 @@ export class AdminDashboardOptimizedService {
         count: eoiCount || undefined,
       });
     }
+    for (const row of renewalDocUrns) {
+      const urnNo = String(row.urnNo ?? '').trim();
+      if (!urnNo) continue;
+      // Prefer registration-doc row if same URN already listed.
+      if (documentAlerts.some((a) => a.id === `alert-urn-doc-reg-${urnNo}`)) {
+        continue;
+      }
+      const mfr = String(row.manufacturerName ?? 'Unknown').trim() || 'Unknown';
+      const eoiCount = Number(row.totalEoi ?? 0);
+      const ts = row.updatedAt
+        ? new Date(row.updatedAt).toISOString()
+        : now.toISOString();
+      documentAlerts.push({
+        id: `alert-urn-doc-renew-${urnNo}`,
+        key: 'documentVerificationPending',
+        title: `Renewal document verification · ${urnNo}`,
+        message: `${mfr}${eoiCount > 0 ? ` · ${eoiCount} product${eoiCount === 1 ? '' : 's'}` : ''} awaiting renewal document review.`,
+        severity: 'warning',
+        timestamp: ts,
+        actionLabel: 'Open renew',
+        href: `/products/renew/urn/${encodeURIComponent(urnNo)}`,
+        count: eoiCount || undefined,
+      });
+    }
 
+    // Cap combined registration + renewal document rows so docs don't over-fill the mix.
+    const cappedDocumentAlerts = documentAlerts.slice(0, perCategoryLimit);
+
+    const newUrnAlerts: DashboardSmartAlert[] = [];
+    for (const row of recentUrns) {
+      const urnNo = String(row.urnNo ?? '').trim();
+      if (!urnNo) continue;
+      const mfr = String(row.manufacturerName ?? 'Unknown').trim() || 'Unknown';
+      const eoiCount = Number(row.totalEoi ?? 0);
+      const ts = row.updatedAt
+        ? new Date(row.updatedAt).toISOString()
+        : now.toISOString();
+      newUrnAlerts.push({
+        id: `alert-urn-registration-${urnNo}`,
+        key: 'recentUrnRegistration',
+        title: `New URN · ${urnNo}`,
+        message: `${mfr}${eoiCount > 0 ? ` · ${eoiCount} EOI${eoiCount === 1 ? '' : 's'}` : ''} awaiting admin approval.`,
+        severity: 'info',
+        timestamp: ts,
+        actionLabel: 'Open URN',
+        href: `/products/un-certified/urn/${encodeURIComponent(urnNo)}`,
+        count: eoiCount || undefined,
+      });
+    }
+
+    return this.fairMixSmartAlerts(
+      [paymentAlerts, renewalAlerts, cappedDocumentAlerts, newUrnAlerts],
+      maxAlerts,
+    );
+  }
+
+  /**
+   * Ensure each non-empty category gets at least one slot before filling
+   * remaining capacity by severity + recency (payments alone cannot dominate).
+   */
+  private fairMixSmartAlerts(
+    buckets: DashboardSmartAlert[][],
+    maxAlerts: number,
+  ): DashboardSmartAlert[] {
     const order = { critical: 0, warning: 1, info: 2, success: 3 } as const;
-    return alerts
+    const queues = buckets.map((bucket) =>
+      [...bucket].sort(
+        (a, b) =>
+          order[a.severity] - order[b.severity] ||
+          b.timestamp.localeCompare(a.timestamp),
+      ),
+    );
+
+    const selected: DashboardSmartAlert[] = [];
+    const seen = new Set<string>();
+
+    const pushUnique = (alert: DashboardSmartAlert | undefined) => {
+      if (!alert || selected.length >= maxAlerts) return false;
+      if (seen.has(alert.id)) return false;
+      seen.add(alert.id);
+      selected.push(alert);
+      return true;
+    };
+
+    // Round 1: one from each category when available.
+    for (const queue of queues) {
+      if (selected.length >= maxAlerts) break;
+      pushUnique(queue.shift());
+    }
+
+    // Round 2: fill remaining slots from leftovers by severity/recency.
+    const leftovers = queues
+      .flat()
       .sort(
         (a, b) =>
           order[a.severity] - order[b.severity] ||
           b.timestamp.localeCompare(a.timestamp),
-      )
-      .slice(0, maxAlerts);
+      );
+    for (const alert of leftovers) {
+      if (selected.length >= maxAlerts) break;
+      pushUnique(alert);
+    }
+
+    return selected.sort(
+      (a, b) =>
+        order[a.severity] - order[b.severity] ||
+        b.timestamp.localeCompare(a.timestamp),
+    );
   }
 
   private buildOperationalInsights(

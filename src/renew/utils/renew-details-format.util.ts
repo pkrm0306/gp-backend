@@ -302,14 +302,23 @@ export function formatRenewComments(
   };
 }
 
+function positiveId(value: unknown): number | undefined {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return n;
+}
+
 /** Cert-details shape for renew MP units (GET /renew/details). */
 export function formatRenewMpManufacturingUnitForDetails(raw: DocRow): DocRow {
-  const unitId =
-    raw.processRenewMpManufacturingUnitId ?? raw.processMpManufacturingUnitId;
+  // Never stamp cert processMpManufacturingUnitId onto processRenewMpManufacturingUnitId —
+  // that made certified fallback rows look renew-scoped to the vendor portal.
+  const renewId = positiveId(raw.processRenewMpManufacturingUnitId);
+  const certId = positiveId(raw.processMpManufacturingUnitId);
+  const displayId = renewId ?? certId;
   return {
     _id: raw._id,
-    processMpManufacturingUnitId: unitId,
-    processRenewMpManufacturingUnitId: raw.processRenewMpManufacturingUnitId ?? unitId,
+    processMpManufacturingUnitId: displayId,
+    ...(renewId != null ? { processRenewMpManufacturingUnitId: renewId } : {}),
     vendorId: raw.vendorId,
     manufacturerId: raw.manufacturerId,
     urnNo: raw.urnNo,

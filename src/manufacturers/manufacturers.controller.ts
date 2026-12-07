@@ -71,7 +71,8 @@ export class ManufacturersController {
     summary: 'List manufacturers (paginated)',
     description:
       'Pagination (`page`, `limit`) with filters: **gpInternalId** (manufacturer ID), **manufacturerInitial** (initial), **manufacturerName** (name), **search** (global). ' +
-      'For the **verified manufacturers** screen use `scope=verified` and optional **status** multiselect: `active` (vendor on) / `inactive` (vendor off) — comma-separated or repeated, e.g. `status=active` or `status=active,inactive`. ' +
+      'For the **verified manufacturers** screen use `scope=verified` and optional **status** multiselect: `active` (≥1 certified product) / `inactive` (0 certified products) — comma-separated or repeated, e.g. `status=active` or `status=active,inactive`. ' +
+      'Each verified row includes `certifiedProductCount`, `hasCertifiedProduct`, and `certificationStatusToggle` (On/Off). ' +
       'Legacy numeric filter: `vendor_status` or `vendor_status_list=0,1`. Sort: `sortBy`, `order`. Requires JWT.',
   })
   @ApiResponse({

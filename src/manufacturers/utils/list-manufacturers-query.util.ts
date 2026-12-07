@@ -32,6 +32,7 @@ export function normalizeStatusLabels(
 /**
  * Mongo filter for vendor Active/Inactive (matches list `statusToggle`: On iff vendor_status === 1).
  * Inactive uses `$ne: 1` so rows with vendor_status 0, 2, null, or missing are included.
+ * Note: verified admin list overrides this with certified-product presence filtering.
  */
 type VendorStatusQuery = {
   vendor_status?: number;

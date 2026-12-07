@@ -49,3 +49,6 @@ export class ActivityLog {
 }
 
 export const ActivityLogSchema = SchemaFactory.createForClass(ActivityLog);
+
+/** URN process detail polls by urn_no sorted by created_at */
+ActivityLogSchema.index({ urn_no: 1, created_at: -1 });
