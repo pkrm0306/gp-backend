@@ -104,6 +104,21 @@ export class Manufacturer {
   vendor_status: number;
 
   /**
+   * When false, hide this manufacturer’s products from public ecolabelled product APIs.
+   * Does **not** remove the manufacturer from public manufacturer listings.
+   * Default true (auto ON when the manufacturer has certified products).
+   */
+  @Prop({ default: true })
+  ecolabelProductsVisible?: boolean;
+
+  /**
+   * When true, an admin manually set {@link ecolabelProductsVisible}; auto rules
+   * must not flip the flag back.
+   */
+  @Prop({ default: false })
+  ecolabelProductsVisibilityOverriddenByAdmin?: boolean;
+
+  /**
    * Admin remark captured when a verified manufacturer is set inactive (vendor_status = 0).
    * Overwritten on each deactivation; not required for activation.
    */

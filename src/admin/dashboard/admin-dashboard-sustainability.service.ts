@@ -174,7 +174,7 @@ export class AdminDashboardSustainabilityService {
     };
 
     return {
-      title: 'Sustainability Contributions',
+      title: 'Reflect Actual Environmental Contributions',
       subtitle: 'Environmental impact from certified products',
       unit: 'percent',
       totals: {
@@ -205,7 +205,7 @@ export class AdminDashboardSustainabilityService {
     certifiedProducts: number,
   ): AdminDashboardSustainabilityContributions {
     return {
-      title: 'Sustainability Contributions',
+      title: 'Reflect Actual Environmental Contributions',
       subtitle: 'Environmental impact from certified products',
       unit: 'percent',
       totals: { certifiedUrns, certifiedProducts },

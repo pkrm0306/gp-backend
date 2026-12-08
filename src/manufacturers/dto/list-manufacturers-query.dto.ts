@@ -121,7 +121,7 @@ export class ListManufacturersQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'UI status multiselect: `active` → vendor_status=1 (toggle On); `inactive` → vendor_status≠1 (toggle Off, includes 0/2/null/unset). Comma-separated or repeated.',
+      'UI status multiselect. For `scope=verified`: `active` → ≥1 certified product and ecolabel products visible; `inactive` → 0 certified or ecolabel products hidden. Otherwise: `active` → vendor_status=1; `inactive` → vendor_status≠1. Comma-separated or repeated.',
     type: [String],
     example: ['active'],
   })

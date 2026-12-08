@@ -298,7 +298,7 @@ export class AdminDashboardController {
   )
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Sustainability Contributions progress widget',
+    summary: 'Reflect Actual Environmental Contributions progress widget',
     description:
       'Returns Energy Saved, Water Saved, Recyclability, and Carbon Offset percentages ' +
       'aggregated from certified product process forms (energy/water reductions, recycled content, ' +

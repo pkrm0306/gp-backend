@@ -73,6 +73,10 @@ import { matchCertifiedProductsList, isOngoingRenewalProduct } from './constants
 import { matchExpiredProducts } from './constants/expired-product.filter';
 import { matchWebsitePublicActiveCertifiedProducts, matchWebsitePublicCertifiedProducts, computePublicWebsiteProductVisibilityFlags } from './constants/website-public-product.filter';
 import { matchPublicWebsiteManufacturerVisibility } from '../manufacturers/constants/public-website-manufacturer-visibility.filter';
+import {
+  isEcolabelProductsVisibleValue,
+  matchManufacturerEcolabelProductsVisible,
+} from '../manufacturers/constants/match-manufacturer-ecolabel-products-visible.filter';
 import { invalidateProductListingsCache as invalidateAllProductListingsCache } from './helpers/invalidate-product-listings-cache.util';
 import {
   allocateUniqueSlug,
@@ -4365,6 +4369,12 @@ export class ProductRegistrationService implements OnModuleInit {
     if (!manufacturerVisible) {
       throw new NotFoundException('Certified product not found');
     }
+    const ecolabelVisible = await this.isManufacturerEcolabelProductsVisible(
+      row.manufacturerId,
+    );
+    if (!ecolabelVisible) {
+      throw new NotFoundException('Certified product not found');
+    }
 
     const productImageRaw = row.productImage ? String(row.productImage).trim() : '';
     const productImage = productImageRaw
@@ -4458,6 +4468,12 @@ export class ProductRegistrationService implements OnModuleInit {
       row.manufacturerId,
     );
     if (!manufacturerVisible) {
+      throw new NotFoundException('Certified product not found');
+    }
+    const ecolabelVisible = await this.isManufacturerEcolabelProductsVisible(
+      row.manufacturerId,
+    );
+    if (!ecolabelVisible) {
       throw new NotFoundException('Certified product not found');
     }
 
@@ -4574,6 +4590,27 @@ export class ProductRegistrationService implements OnModuleInit {
       .lean()
       .exec();
     return Boolean(m);
+  }
+
+  /** Product APIs only: exclude manufacturers that hid ecolabel products. */
+  private async isManufacturerEcolabelProductsVisible(
+    manufacturerId: unknown,
+  ): Promise<boolean> {
+    const id = String(manufacturerId ?? '').trim();
+    if (!id || !Types.ObjectId.isValid(id)) {
+      return false;
+    }
+    const m = await this.manufacturerModel
+      .findById(id)
+      .select('ecolabelProductsVisible')
+      .lean()
+      .exec();
+    if (!m) {
+      return false;
+    }
+    return isEcolabelProductsVisibleValue(
+      (m as { ecolabelProductsVisible?: unknown }).ecolabelProductsVisible,
+    );
   }
 
   /**
@@ -4899,6 +4936,9 @@ export class ProductRegistrationService implements OnModuleInit {
         },
         {
           $match: matchPublicWebsiteManufacturerVisibility(),
+        },
+        {
+          $match: matchManufacturerEcolabelProductsVisible(),
         },
         {
           $lookup: {
@@ -9625,6 +9665,7 @@ export class ProductRegistrationService implements OnModuleInit {
   async adminListProducts(
     dto: AdminListProductsDto,
     scope?: AdminProductCallerScope | null,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const [scopedProductIds, staffFilterProductIds] = await Promise.all([
       this.resolveAdminScopedProductIds(scope),
@@ -9648,12 +9689,13 @@ export class ProductRegistrationService implements OnModuleInit {
     }
     const groupBy = dto.groupBy ?? 'manufacturer';
     if (groupBy === 'urn') {
-      return this.adminListProductsGroupedByUrn(dto, productIds, scope);
+      return this.adminListProductsGroupedByUrn(dto, productIds, scope, options);
     }
     return this.adminListProductsGroupedByManufacturer(
       dto,
       productIds,
       scope,
+      options,
     );
   }
 
@@ -9842,6 +9884,9 @@ export class ProductRegistrationService implements OnModuleInit {
     if (options?.requirePublicWebsiteManufacturerVisibility) {
       basePipeline.push({
         $match: matchPublicWebsiteManufacturerVisibility(),
+      });
+      basePipeline.push({
+        $match: matchManufacturerEcolabelProductsVisible(),
       });
     }
     basePipeline.push(
@@ -10045,6 +10090,7 @@ export class ProductRegistrationService implements OnModuleInit {
     dto: AdminListProductsDto,
     scopedProductIds: number[] | null = null,
     scope?: AdminProductCallerScope | null,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const cacheKey = this.buildAdminProductListCacheKey(dto, scope);
     try {
@@ -10071,6 +10117,7 @@ export class ProductRegistrationService implements OnModuleInit {
         dto,
         scopedProductIds,
         cacheKey,
+        options,
       ),
     );
   }
@@ -10079,6 +10126,7 @@ export class ProductRegistrationService implements OnModuleInit {
     dto: AdminListProductsDto,
     scopedProductIds: number[] | null,
     cacheKey: string,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
@@ -10106,6 +10154,8 @@ export class ProductRegistrationService implements OnModuleInit {
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
       includePlantsLookup: true,
+      requirePublicWebsiteManufacturerVisibility:
+        options?.requirePublicWebsiteManufacturerVisibility,
     });
     // Counts/totals do not need plantDetails — skip plants→geo joins (major cost).
     const { rowBase: leanRowBase } = this.buildAdminListRowBase(
@@ -10114,6 +10164,8 @@ export class ProductRegistrationService implements OnModuleInit {
       {
         scopedProductIds,
         includePlantsLookup: false,
+        requirePublicWebsiteManufacturerVisibility:
+          options?.requirePublicWebsiteManufacturerVisibility,
       },
     );
 
@@ -10319,6 +10371,7 @@ export class ProductRegistrationService implements OnModuleInit {
     dto: AdminListProductsDto,
     scopedProductIds: number[] | null = null,
     scope?: AdminProductCallerScope | null,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const cacheKey = this.buildAdminProductListCacheKey(dto, scope);
     try {
@@ -10341,7 +10394,12 @@ export class ProductRegistrationService implements OnModuleInit {
     }
 
     return this.runAdminListInflight(cacheKey, () =>
-      this.executeAdminListProductsGroupedByUrn(dto, scopedProductIds, cacheKey),
+      this.executeAdminListProductsGroupedByUrn(
+        dto,
+        scopedProductIds,
+        cacheKey,
+        options,
+      ),
     );
   }
 
@@ -10349,6 +10407,7 @@ export class ProductRegistrationService implements OnModuleInit {
     dto: AdminListProductsDto,
     scopedProductIds: number[] | null,
     cacheKey: string,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
@@ -10378,6 +10437,8 @@ export class ProductRegistrationService implements OnModuleInit {
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
       includePlantsLookup: false,
+      requirePublicWebsiteManufacturerVisibility:
+        options?.requirePublicWebsiteManufacturerVisibility,
     });
     const sortField = urnSortField;
     const sectorFilterIds = this.resolveAdminListSectorIds(dto);

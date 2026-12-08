@@ -30,6 +30,7 @@ import { ManufacturersService } from './manufacturers.service';
 import { UpdateManufacturerDto } from './dto/update-manufacturer.dto';
 import { ListManufacturersQueryDto } from './dto/list-manufacturers-query.dto';
 import { UpdateVendorStatusDto } from './dto/update-vendor-status.dto';
+import { UpdateEcolabelProductsVisibilityDto } from './dto/update-ecolabel-products-visibility.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { manufacturerImageMulterOptions } from './manufacturer-image-upload.config';
 import { uploadFile } from '../utils/upload-file.util';
@@ -71,8 +72,8 @@ export class ManufacturersController {
     summary: 'List manufacturers (paginated)',
     description:
       'Pagination (`page`, `limit`) with filters: **gpInternalId** (manufacturer ID), **manufacturerInitial** (initial), **manufacturerName** (name), **search** (global). ' +
-      'For the **verified manufacturers** screen use `scope=verified` and optional **status** multiselect: `active` (≥1 certified product) / `inactive` (0 certified products) — comma-separated or repeated, e.g. `status=active` or `status=active,inactive`. ' +
-      'Each verified row includes `certifiedProductCount`, `hasCertifiedProduct`, and `certificationStatusToggle` (On/Off). ' +
+      'For the **verified manufacturers** screen use `scope=verified` and optional **status** multiselect: `active` (≥1 certified product and ecolabel products visible) / `inactive` (0 certified or ecolabel products hidden) — comma-separated or repeated, e.g. `status=active` or `status=active,inactive`. ' +
+      'Each verified row includes `certifiedProductCount`, `hasCertifiedProduct`, `ecolabelProductsVisible`, and `certificationStatusToggle` (On/Off). ' +
       'Legacy numeric filter: `vendor_status` or `vendor_status_list=0,1`. Sort: `sortBy`, `order`. Requires JWT.',
   })
   @ApiResponse({
@@ -314,6 +315,39 @@ export class ManufacturersController {
         _id: data._id,
         vendor_status: data.vendor_status,
         deactivationRemark: data.deactivationRemark ?? null,
+      },
+    };
+  }
+
+  @Patch(':id/ecolabel-products-visibility')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Show/hide ecolabel products on the public website (verified only)',
+    description:
+      'Verified manufacturers Status toggle. Sets ecolabelProductsVisible and marks an admin override. ' +
+      'Does **not** change vendor_status. Hidden products are excluded from public ecolabelled product APIs; the manufacturer remains listed.',
+  })
+  @ApiParam({ name: 'id', description: 'Manufacturer MongoDB id' })
+  @ApiBody({ type: UpdateEcolabelProductsVisibilityDto })
+  @ApiResponse({ status: 200, description: 'Ecolabel product visibility updated' })
+  @ApiResponse({ status: 400, description: 'Validation / business rule error' })
+  @ApiResponse({ status: 404, description: 'Manufacturer not found' })
+  async updateEcolabelProductsVisibility(
+    @Param('id') id: string,
+    @Body() dto: UpdateEcolabelProductsVisibilityDto,
+  ) {
+    const data = await this.manufacturersService.setEcolabelProductsVisible(
+      id,
+      dto.ecolabelProductsVisible,
+    );
+    return {
+      message: 'Ecolabel product visibility updated',
+      data: {
+        _id: data._id,
+        ecolabelProductsVisible: data.ecolabelProductsVisible !== false,
+        ecolabelProductsVisibilityOverriddenByAdmin: Boolean(
+          data.ecolabelProductsVisibilityOverriddenByAdmin,
+        ),
       },
     };
   }

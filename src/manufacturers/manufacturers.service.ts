@@ -37,6 +37,12 @@ import {
 } from './utils/list-manufacturers-query.util';
 import { matchPublicWebsiteManufacturerVisibility } from './constants/public-website-manufacturer-visibility.filter';
 import {
+  isEcolabelProductsVisibleValue,
+  matchManufacturerEcolabelProductsVisible,
+} from './constants/match-manufacturer-ecolabel-products-visible.filter';
+import { RedisService } from '../common/redis/redis.service';
+import { invalidateProductListingsCache } from '../product-registration/helpers/invalidate-product-listings-cache.util';
+import {
   parseMetaKeywords,
   rawSeoMeta,
   resolveSeoMeta,
@@ -177,6 +183,7 @@ export class ManufacturersService implements OnModuleInit {
     @Inject(forwardRef(() => LifecycleNotificationService))
     private readonly lifecycleNotification: LifecycleNotificationService,
     private readonly partnersService: PartnersService,
+    private readonly redisService: RedisService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -1151,6 +1158,13 @@ export class ManufacturersService implements OnModuleInit {
       ? new Date(m.accountDeletedAt)
       : null;
     const accountDeleted = Boolean(accountDeletedAt);
+    const ecolabelProductsVisible = isEcolabelProductsVisibleValue(
+      (m as { ecolabelProductsVisible?: unknown }).ecolabelProductsVisible,
+    );
+    const ecolabelProductsVisibilityOverriddenByAdmin = Boolean(
+      (m as { ecolabelProductsVisibilityOverriddenByAdmin?: unknown })
+        .ecolabelProductsVisibilityOverriddenByAdmin,
+    );
     const seoSource = {
       meta_title: (m as { meta_title?: string | null }).meta_title,
       meta_description: (m as { meta_description?: string | null })
@@ -1163,6 +1177,24 @@ export class ManufacturersService implements OnModuleInit {
     const seo = options.applySeoDefa
       ? resolveSeoMeta(seoSource)
       : rawSeoMeta(seoSource);
+
+    const certifiedCountForToggle =
+      options.certifiedProductCount !== undefined
+        ? options.certifiedProductCount
+        : options.productCount !== undefined
+          ? options.productCount
+          : undefined;
+    const hasCertifiedProduct =
+      certifiedCountForToggle !== undefined
+        ? certifiedCountForToggle >= 1
+        : undefined;
+    /** Verified Status: ON when certified and ecolabel products are visible. */
+    const certificationStatusToggle =
+      hasCertifiedProduct === undefined
+        ? undefined
+        : hasCertifiedProduct && ecolabelProductsVisible
+          ? ('On' as const)
+          : ('Off' as const);
 
     return {
       _id: m._id,
@@ -1190,6 +1222,8 @@ export class ManufacturersService implements OnModuleInit {
       vendorStatusLabel: vendorStatusLabel(vSt),
       /** Legacy vendor Active/Inactive toggle (vendor_status === 1). */
       statusToggle: vSt === 1 ? ('On' as const) : ('Off' as const),
+      ecolabelProductsVisible,
+      ecolabelProductsVisibilityOverriddenByAdmin,
       deactivationRemark:
         String(
           (m as { deactivationRemark?: string | null }).deactivationRemark ??
@@ -1205,26 +1239,13 @@ export class ManufacturersService implements OnModuleInit {
       ...(options.productCount !== undefined
         ? { productCount: options.productCount }
         : {}),
-      ...(options.certifiedProductCount !== undefined
+      ...(certifiedCountForToggle !== undefined
         ? {
-            certifiedProductCount: options.certifiedProductCount,
-            hasCertifiedProduct: options.certifiedProductCount >= 1,
-            /** Verified-list Status: ON iff ≥1 certified product. */
-            certificationStatusToggle:
-              options.certifiedProductCount >= 1
-                ? ('On' as const)
-                : ('Off' as const),
+            certifiedProductCount: certifiedCountForToggle,
+            hasCertifiedProduct: hasCertifiedProduct === true,
+            certificationStatusToggle,
           }
-        : options.productCount !== undefined
-          ? {
-              certifiedProductCount: options.productCount,
-              hasCertifiedProduct: options.productCount >= 1,
-              certificationStatusToggle:
-                options.productCount >= 1
-                  ? ('On' as const)
-                  : ('Off' as const),
-            }
-          : {}),
+        : {}),
       ...this.formatPublicManufacturerLocationFields(options.location),
       ...seo,
       createdAt: m.createdAt,
@@ -3277,6 +3298,57 @@ export class ManufacturersService implements OnModuleInit {
   }
 
   /**
+   * Admin Verified-list Status: show/hide this manufacturer’s products on public
+   * ecolabelled product APIs. Does not change vendor_status or manufacturer listing.
+   */
+  async setEcolabelProductsVisible(id: string, visible: boolean) {
+    const manufacturerId = new Types.ObjectId(id);
+    const manufacturer = await this.manufacturerModel
+      .findById(manufacturerId)
+      .exec();
+
+    if (!manufacturer) {
+      throw new NotFoundException('Manufacturer not found');
+    }
+    this.assertManufacturerAccountNotDeleted(manufacturer);
+    if ((manufacturer.manufacturerStatus ?? 0) !== 1) {
+      throw new ConflictException(
+        'Only verified manufacturers can update ecolabel product visibility',
+      );
+    }
+
+    const certifiedCount =
+      (
+        await this.countCertifiedProductsByManufacturer([manufacturerId])
+      ).get(manufacturerId.toString()) ?? 0;
+    if (certifiedCount < 1) {
+      throw new BadRequestException(
+        'Ecolabel product visibility can only be toggled when the manufacturer has at least one certified product',
+      );
+    }
+
+    const updated = await this.manufacturerModel
+      .findByIdAndUpdate(
+        manufacturerId,
+        {
+          ecolabelProductsVisible: visible,
+          ecolabelProductsVisibilityOverriddenByAdmin: true,
+          updatedAt: new Date(),
+        },
+        { new: true },
+      )
+      .exec();
+
+    if (!updated) {
+      throw new NotFoundException('Manufacturer not found');
+    }
+
+    void invalidateProductListingsCache(this.redisService, this.logger);
+
+    return updated;
+  }
+
+  /**
    * Lightweight vendor_status update for verified manufacturer.
    * Ensures manufacturerStatus stays 1 and rejects toggling for unverified manufacturers.
    * Deactivation (vendor_status = 0) requires a remark of 1–500 characters.
@@ -3517,13 +3589,22 @@ export class ManufacturersService implements OnModuleInit {
       options?.certifiedStatus &&
       options.certifiedProductManufacturerIds !== undefined
     ) {
+      // Active = ≥1 certified product AND ecolabel products visible (default).
+      // Inactive = 0 certified OR admin hid ecolabel products.
       if (options.certifiedStatus === 'active') {
         parts.push({
           _id: { $in: options.certifiedProductManufacturerIds },
         });
+        parts.push(matchManufacturerEcolabelProductsVisible(''));
       } else {
         parts.push({
-          _id: { $nin: options.certifiedProductManufacturerIds },
+          $or: [
+            { _id: { $nin: options.certifiedProductManufacturerIds } },
+            { ecolabelProductsVisible: false },
+            { ecolabelProductsVisible: 'false' },
+            { ecolabelProductsVisible: 0 },
+            { ecolabelProductsVisible: '0' },
+          ],
         });
       }
     } else if (!options?.skipVendorStatusFilter) {

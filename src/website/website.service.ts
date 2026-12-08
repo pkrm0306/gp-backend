@@ -42,6 +42,7 @@ import { resolveManufacturerInquiryPhone } from '../common/utils/normalize-phone
 import { ManufacturersService } from '../manufacturers/manufacturers.service';
 import { ListManufacturersQueryDto } from '../manufacturers/dto/list-manufacturers-query.dto';
 import { matchPublicWebsiteManufacturerVisibility } from '../manufacturers/constants/public-website-manufacturer-visibility.filter';
+import { matchManufacturerEcolabelProductsVisible } from '../manufacturers/constants/match-manufacturer-ecolabel-products-visible.filter';
 import { AdminService } from '../admin/admin.service';
 import { GalleryService } from '../gallery/gallery.service';
 import { ProductRegistrationService } from '../product-registration/product-registration.service';
@@ -1076,11 +1077,15 @@ export class WebsiteService {
       );
     }
 
-    const result = await this.productRegistrationService.adminListProducts({
-      ...dto,
-      status: [2],
-      groupBy: 'urn',
-    });
+    const result = await this.productRegistrationService.adminListProducts(
+      {
+        ...dto,
+        status: [2],
+        groupBy: 'urn',
+      },
+      null,
+      { requirePublicWebsiteManufacturerVisibility: true },
+    );
     // Note: legacy URN-grouped list still uses certified status=[2]
     // (includes ongoing renewal). Prefer flat list + visibility flags.
     this.redisService
@@ -1287,6 +1292,7 @@ export class WebsiteService {
             },
             { $unwind: '$manufacturer' },
             { $match: this.matchPublicWebsiteManufacturerVisibility() },
+            { $match: matchManufacturerEcolabelProductsVisible() },
             { $count: 'count' },
           ])
           .exec()

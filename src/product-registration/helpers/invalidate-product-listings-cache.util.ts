@@ -16,6 +16,9 @@ export async function invalidateProductListingsCache(
     redisService.deleteByPattern(
       redisService.buildKey('website', 'public', 'certified-products', '*'),
     ),
+    redisService.deleteByPattern(
+      redisService.buildKey('website', 'public', 'stats', '*'),
+    ),
   ]).catch((error) => {
     logger?.warn(
       `Failed to invalidate product listing caches: ${(error as Error)?.message || 'unknown error'}`,
