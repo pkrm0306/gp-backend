@@ -472,17 +472,19 @@ export class RawMaterialsUtilizationRmcService {
         });
     };
 
+    // Use canonical `supporting_documents` so vendor URN UI / keep-id filters show rows
+    // after refresh (legacy step_15_* subsections were filtered out client-side).
     if (files.file1) {
       await createDoc(
         files.file1,
-        'step_15_1_supporting_document',
+        'supporting_documents',
         'step_15_1_supporting_document',
       );
     }
     if (files.file2) {
       await createDoc(
         files.file2,
-        'step_15_2_supporting_document',
+        'supporting_documents',
         'step_15_2_supporting_document',
       );
     }
