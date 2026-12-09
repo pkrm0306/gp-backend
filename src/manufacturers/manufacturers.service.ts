@@ -1020,11 +1020,21 @@ export class ManufacturersService implements OnModuleInit {
           : null;
     if (!oid) return [];
 
+    // Match syncVendorUserPhonesForManufacturer: vendor/partner + legacy empty type.
     const q = this.vendorUserModel
       .find({
         $or: [{ manufacturerId: oid }, { vendorId: oid }],
-        type: { $in: ['vendor', 'partner'] },
         status: { $ne: 2 },
+        $and: [
+          {
+            $or: [
+              { type: { $in: ['vendor', 'partner'] } },
+              { type: { $exists: false } },
+              { type: null },
+              { type: '' },
+            ],
+          },
+        ],
       })
       .select('_id')
       .lean();
@@ -2834,10 +2844,12 @@ export class ManufacturersService implements OnModuleInit {
             const oldEmail = this.normalizeVendorEmail(existing.vendor_email);
             if (newEmail !== oldEmail) {
               vendorEmailChanged = true;
+              updateData.vendor_email = newEmail;
             }
-            updateData.vendor_email = newEmail;
           }
-          if (dto.vendor_phone !== undefined) {
+          // Only persist phone when it actually changes (last-10). Avoids format-only
+          // rewrites (+91… vs 10-digit) that sync onto vendor users and trip uniqueness.
+          if (phoneChanging && dto.vendor_phone !== undefined) {
             updateData.vendor_phone = String(dto.vendor_phone).trim();
           }
           let vendorNameChanged = false;
@@ -2980,17 +2992,9 @@ export class ManufacturersService implements OnModuleInit {
             };
           }
 
-          // Always resync user phones when vendor_phone is present (not only when "changing")
-          // so re-saves heal rows where manufacturer already moved but users still hold the old number.
-          const phoneToSync =
-            updateData.vendor_phone !== undefined
-              ? String(updateData.vendor_phone).trim()
-              : phoneChanging
-                ? String(dto.vendor_phone ?? '').trim()
-                : '';
-          if (phoneToSync || phoneChanging) {
-            const syncPhone =
-              phoneToSync || String(updated.vendor_phone ?? '').trim();
+          // Sync portal user phones only when the manufacturer phone actually changed.
+          if (phoneChanging && dto.vendor_phone !== undefined) {
+            const syncPhone = String(dto.vendor_phone ?? '').trim();
             if (syncPhone) {
               await this.syncVendorUserPhonesForManufacturer(
                 manufacturerId,

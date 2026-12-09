@@ -107,6 +107,7 @@ export class GlobalPhoneUniquenessService {
           hits,
           digits,
           session,
+          excludeMfgOid,
         );
         if (realConflict) {
           throw new ConflictException(conflictMessage);
@@ -165,8 +166,10 @@ export class GlobalPhoneUniquenessService {
     hits: LeanVendorUserPhoneHit[],
     requestedDigits: string,
     session?: ClientSession,
+    excludeManufacturerId?: Types.ObjectId,
   ): Promise<boolean> {
     const requestedKey = this.phoneMatchKey(requestedDigits);
+    const excludeMfgKey = excludeManufacturerId?.toString() ?? '';
 
     for (const user of hits) {
       const type = String(user.type ?? '').toLowerCase();
@@ -182,6 +185,11 @@ export class GlobalPhoneUniquenessService {
       // Orphan portal user still holds the phone → treat as taken.
       if (!mfgOid) {
         return true;
+      }
+
+      // Same manufacturer being edited — never treat as a conflict.
+      if (excludeMfgKey && mfgOid.toString() === excludeMfgKey) {
+        continue;
       }
 
       const mfgQuery = this.manufacturerModel
