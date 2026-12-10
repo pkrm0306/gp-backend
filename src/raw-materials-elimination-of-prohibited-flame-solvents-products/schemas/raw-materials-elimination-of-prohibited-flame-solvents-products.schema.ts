@@ -38,3 +38,10 @@ export const RawMaterialsEliminationOfProhibitedFlameSolventsProductsSchema =
   SchemaFactory.createForClass(
     RawMaterialsEliminationOfProhibitedFlameSolventsProducts,
   );
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsEliminationOfProhibitedFlameSolventsProductsSchema.index({
+  urnNo: 1,
+  vendorId: 1,
+});

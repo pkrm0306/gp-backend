@@ -49,3 +49,7 @@ export class RawMaterialsReduceEnvironmental {
 
 export const RawMaterialsReduceEnvironmentalSchema =
   SchemaFactory.createForClass(RawMaterialsReduceEnvironmental);
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsReduceEnvironmentalSchema.index({ urnNo: 1, vendorId: 1 });

@@ -116,10 +116,12 @@ export class RawMaterialsReduceEnvironmentalService {
     });
 
     const documents = [];
+    const productDocumentIds =
+      await this.sequenceHelper.reserveProductDocumentIds(uploadFiles.length);
     for (let i = 0; i < uploadFiles.length; i++) {
       const file = uploadFiles[i];
       const uploaded = await this.saveFileToUrnFolder(file, urnNo);
-      const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+      const productDocumentId = productDocumentIds[i];
       const d = await this.allProductDocumentModel.create({
         productDocumentId,
         vendorId: vendorObjectId,
@@ -191,9 +193,15 @@ export class RawMaterialsReduceEnvironmentalService {
         }
       > = [];
 
-      for (const unit of meaningfulUnits) {
-        const generatedId =
-          await this.sequenceHelper.getRawMaterialsReduceEnvironmentalId();
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_reduce_environmental_id',
+        'raw_materials_reduce_environmental',
+        'rawMaterialsReduceEnvironmentalId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
+        const generatedId = unitIds[unitIndex];
         rowsToInsert.push({
           rawMaterialsReduceEnvironmentalId: generatedId,
           urnNo,

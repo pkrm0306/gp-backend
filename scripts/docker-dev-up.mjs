@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Starts the NestJS API + Redis via Docker Compose (required dev entrypoint).
- * Host `npm run start:dev` must not run Nest directly — use this script.
+ * Host `pnpm run start:dev` must not run Nest directly — use this script.
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,7 @@ if (!isDockerReady()) {
   });
   const detail = String(hint.stderr || hint.stdout || '').trim();
   console.error('\n[greenpro] Docker is required. Start Docker Desktop, then run:\n');
-  console.error('  npm run start:dev\n');
+  console.error('  pnpm run start:dev\n');
   if (detail) {
     console.error(`Docker error: ${detail.split('\n')[0]}\n`);
   }
@@ -49,7 +49,7 @@ if (!isDockerReady()) {
 const composeFiles = ['-f', 'docker-compose.yml', '-f', 'docker-compose.dev.yml'];
 const detached = process.argv.includes('--detach') || process.argv.includes('-d');
 
-const upArgs = ['compose', ...composeFiles, 'up', '--build', 'redis', 'api'];
+const upArgs = ['compose', ...composeFiles, 'up', '--build', 'redis', 'api', 'queue'];
 if (detached) {
   upArgs.push('-d');
 }

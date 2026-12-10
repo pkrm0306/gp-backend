@@ -196,11 +196,14 @@ export class ProcessRenewProductStewardshipService {
       for (const group of fileGroups) {
         const uploadList = Array.isArray(group.files) ? group.files : [];
         if (uploadList.length > 0) group.flag();
-        for (const file of uploadList) {
+        const productDocumentIds =
+          await this.sequenceHelper.reserveRenewProductDocumentIds(
+            uploadList.length,
+          );
+        for (const [index, file] of uploadList.entries()) {
           const uploaded = await uploadFile(file, renewUploadPath(trimmedUrn));
           newDocRows.push({
-            productDocumentId:
-              await this.sequenceHelper.getRenewProductDocumentId(),
+            productDocumentId: productDocumentIds[index],
             documentFormSubsection: group.subsection,
             documentName: path.basename(uploaded.fileUrl),
             documentOriginalName: file.originalname,

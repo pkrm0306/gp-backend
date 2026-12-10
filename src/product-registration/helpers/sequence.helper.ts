@@ -54,9 +54,106 @@ export class SequenceHelper {
     );
 
     const endValue = result?.value?.sequenceValue ?? result?.sequenceValue;
-    const end = typeof endValue === 'number' ? endValue : safeCount;
+    if (typeof endValue !== 'number' || !Number.isFinite(endValue)) {
+      throw new Error(`Failed to reserve sequence values for ${sequenceName}`);
+    }
+
+    const end = endValue;
     const start = end - safeCount + 1;
     return Array.from({ length: safeCount }, (_, index) => start + index);
+  }
+
+  /**
+   * Reserve a contiguous block after first syncing the sequence with the max
+   * value in the target collection — the batched equivalent of calling a
+   * `getXId()` helper N times (which re-syncs on every call). One sync +
+   * one atomic `$inc` for the whole batch instead of ~3N round trips.
+   *
+   * On sync failure it still reserves (mirrors the individual `getXId()`
+   * helpers, which fall back to a plain increment when the sync fails).
+   * See QUERY_API_OPTIMIZATION_AUDIT.md (F4).
+   */
+  async reserveSequenceValuesSynced(
+    sequenceName: string,
+    collectionName: string,
+    idField: string,
+    count: number,
+  ): Promise<number[]> {
+    const safeCount = Math.max(0, Math.floor(count));
+    if (safeCount === 0) {
+      return [];
+    }
+
+    try {
+      const sequenceCollection = this.connection.collection('sequences');
+      const dataCollection = this.connection.collection(collectionName);
+      const maxRow = await dataCollection.findOne(
+        {},
+        { sort: { [idField]: -1 }, projection: { [idField]: 1 } },
+      );
+      const maxId = maxRow?.[idField] || 0;
+      await sequenceCollection.updateOne(
+        { _id: sequenceName as any },
+        { $max: { sequenceValue: maxId } },
+        { upsert: true },
+      );
+    } catch (error: any) {
+      console.error(
+        `Sequence sync failed for ${sequenceName} (reserving anyway):`,
+        error?.message,
+      );
+    }
+
+    return this.reserveSequenceValues(sequenceName, safeCount);
+  }
+
+  async reserveProductDocumentIds(count: number): Promise<number[]> {
+    return this.reserveSequenceValuesSynced(
+      'product_document_id',
+      'all_product_documents',
+      'productDocumentId',
+      count,
+    );
+  }
+
+  async reserveRenewProductDocumentIds(count: number): Promise<number[]> {
+    return this.reserveSequenceValuesSynced(
+      'renew_product_document_id',
+      'all_renew_product_documents',
+      'productDocumentId',
+      count,
+    );
+  }
+
+  async reserveProductDesignMeasureIds(count: number): Promise<number[]> {
+    return this.reserveSequenceValuesSynced(
+      'product_design_measure_id',
+      'process_pd_measures',
+      'productDesignMeasureId',
+      count,
+    );
+  }
+
+  async reserveProductPerformanceTestReportIds(
+    count: number,
+  ): Promise<number[]> {
+    return this.reserveSequenceValuesSynced(
+      'product_performance_test_report_id',
+      'process_pp_test_reports',
+      'productPerformanceTestReportId',
+      count,
+    );
+  }
+
+  async reserveRenewProductPerformanceTestReportIds(
+    count: number,
+  ): Promise<number[]> {
+    return this.reserveSequenceValuesSynced(
+      'process_renew_pp_test_report_id',
+      'process_renew_pp_test_reports',
+      'processRenewProductPerformanceTestReportId',
+      count,
+    );
   }
 
   async getPaymentId(): Promise<number> {

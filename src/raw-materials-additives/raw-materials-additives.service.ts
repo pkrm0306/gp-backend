@@ -218,8 +218,15 @@ export class RawMaterialsAdditivesService {
         ADDITIVES_UNIT_KEYS,
       );
 
-      for (const unit of meaningfulUnits) {
-        const id = await this.sequenceHelper.getRawMaterialsAdditivesId();
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_additives_id',
+        'raw_materials_additives',
+        'rawMaterialsAdditivesId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
+        const id = unitIds[unitIndex];
         const mapped = mapRawMaterialsAdditivesUnitForSave(unit);
         docsToCreate.push({
           rawMaterialsAdditivesId: id,
@@ -247,6 +254,10 @@ export class RawMaterialsAdditivesService {
           existingDocumentIds: options?.existingDocumentIds,
           now,
         });
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const storedRelativePath = await this.saveFileToUrnFolder(
@@ -254,7 +265,7 @@ export class RawMaterialsAdditivesService {
             urnNo,
             'additives_supporting_document',
           );
-          const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const createdDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,

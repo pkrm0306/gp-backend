@@ -112,13 +112,17 @@ export class RawMaterialsEliminationOfProhibitedFlameSolventsService {
           existingDocumentIds: options?.existingDocumentIds,
           now,
         });
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const storedRelativePath = await this.saveFileToUrnFolder(
             file,
             urnNo,
           );
-          const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const createdDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,

@@ -175,9 +175,16 @@ export class RawMaterialsRapidlyRenewableMaterialsService {
 
       assertUnitYearFieldsPositive(meaningfulUnits);
 
-      for (const unit of meaningfulUnits) {
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_rapidly_renewable_materials_id',
+        'raw_materials_rapidly_renewable_materials',
+        'rawMaterialsRapidlyRenewableMaterialsId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
         const mapped = mapRawMaterialsStandardGridUnitForSave(unit);
-        const id = await this.sequenceHelper.getRawMaterialsRapidlyRenewableMaterialsId();
+        const id = unitIds[unitIndex];
         docsToCreate.push({
           rawMaterialsRapidlyRenewableMaterialsId: id,
           urnNo,
@@ -207,6 +214,10 @@ export class RawMaterialsRapidlyRenewableMaterialsService {
         const formPrimaryId =
           created[0]?.rawMaterialsRapidlyRenewableMaterialsId ??
           (await this.sequenceHelper.getProductDocumentId());
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const storedRelativePath = await this.saveFileToUrnFolder(
@@ -214,7 +225,7 @@ export class RawMaterialsRapidlyRenewableMaterialsService {
             urnNo,
             'rapidly_renewable_supporting_document',
           );
-          const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const masterDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,

@@ -192,9 +192,12 @@ export class ProductDesignService implements OnModuleInit {
     }
 
     const measureDocs = [];
-    for (const row of normalizedMeasures) {
-      const productDesignMeasureId =
-        await this.sequenceHelper.getProductDesignMeasureId();
+    const productDesignMeasureIds =
+      await this.sequenceHelper.reserveProductDesignMeasureIds(
+        normalizedMeasures.length,
+      );
+    for (const [index, row] of normalizedMeasures.entries()) {
+      const productDesignMeasureId = productDesignMeasureIds[index];
       measureDocs.push({
         productDesignMeasureId,
         urnNo,
@@ -480,9 +483,10 @@ export class ProductDesignService implements OnModuleInit {
 
     if (docRows.length) {
       const docsToInsert = [];
-      for (const row of docRows) {
-        const productDocumentId =
-          await this.sequenceHelper.getProductDocumentId();
+      const productDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(docRows.length);
+      for (const [index, row] of docRows.entries()) {
+        const productDocumentId = productDocumentIds[index];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,

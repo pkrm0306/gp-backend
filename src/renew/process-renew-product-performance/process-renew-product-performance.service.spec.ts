@@ -115,10 +115,13 @@ describe('ProcessRenewProductPerformanceService storage rules', () => {
       connection as any,
       {
         getProcessRenewProductPerformanceId: jest.fn().mockResolvedValue(100),
-        getProcessRenewProductPerformanceTestReportId: jest
-          .fn()
-          .mockResolvedValue(1),
-        getRenewProductDocumentId: jest.fn().mockResolvedValue(201),
+        reserveRenewProductPerformanceTestReportIds: jest.fn(
+          async (count: number) =>
+            Array.from({ length: count }, (_, index) => index + 1),
+        ),
+        reserveRenewProductDocumentIds: jest.fn(async (count: number) =>
+          Array.from({ length: count }, (_, index) => index + 201),
+        ),
       } as any,
       { trackProductDocumentBatch: jest.fn(), trackProductDocumentDeleteBatch: jest.fn() } as any,
     );

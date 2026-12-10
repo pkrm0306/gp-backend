@@ -175,13 +175,20 @@ export class RawMaterialsOptimizationOfRawMixService {
 
       assertUnitYearFieldsPositive(meaningfulUnits);
 
-      for (const unit of meaningfulUnits) {
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_optimization_of_raw_mix_id',
+        'raw_materials_optimization_of_raw_mix',
+        'rawMaterialsOptimizationOfRawMixId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
         // if (Number(unit.year ?? 0) <= 0) {
         //   throw new BadRequestException(
         //     'year must be greater than 0 for each unit',
         //   );
         // }
-        const id = await this.sequenceHelper.getRawMaterialsOptimizationOfRawMixId();
+        const id = unitIds[unitIndex];
         const mapped = mapRawMaterialsManufacturingUnitForSave(unit);
         docsToCreate.push({
           rawMaterialsOptimizationOfRawMixId: id,
@@ -209,6 +216,10 @@ export class RawMaterialsOptimizationOfRawMixService {
           existingDocumentIds: options?.existingDocumentIds,
           now,
         });
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const storedRelativePath = await this.saveFileToUrnFolder(
@@ -216,7 +227,7 @@ export class RawMaterialsOptimizationOfRawMixService {
             urnNo,
             'raw_mix_optimization_supporting_document',
           );
-          const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const createdDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,

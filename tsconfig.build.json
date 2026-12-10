@@ -4,8 +4,7 @@
     "node_modules",
     "dist",
     "test",
-    "**/*spec.ts",
-    "src/scripts/**/*",
-    "src/analytics/**/*"
+    "src/scripts/**",
+    "**/*spec.ts"
   ]
 }

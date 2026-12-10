@@ -725,8 +725,8 @@ export class ProductRegistrationService implements OnModuleInit {
           .sort();
         return ids.length ? ids.join(',') : null;
       })(),
-      // v19: lean count facets (no plants/geo on statusCounts / totals paths).
-      v: 19,
+      // v20: lean count facets and load manufacturer-page plants after pagination.
+      v: 20,
     };
     return this.redisService.buildKey(
       'products',
@@ -9667,6 +9667,24 @@ export class ProductRegistrationService implements OnModuleInit {
     scope?: AdminProductCallerScope | null,
     options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
+    const startedAt = Date.now();
+    try {
+      return await this.runAdminListProducts(dto, scope, options);
+    } finally {
+      const durationMs = Date.now() - startedAt;
+      if (durationMs >= 1000) {
+        this.logger.warn(
+          `Admin product list service completed in ${durationMs}ms (groupBy=${dto.groupBy ?? 'manufacturer'})`,
+        );
+      }
+    }
+  }
+
+  private async runAdminListProducts(
+    dto: AdminListProductsDto,
+    scope?: AdminProductCallerScope | null,
+    options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
+  ) {
     const [scopedProductIds, staffFilterProductIds] = await Promise.all([
       this.resolveAdminScopedProductIds(scope),
       this.resolveAdminStaffFilterProductIds(dto),
@@ -9699,6 +9717,157 @@ export class ProductRegistrationService implements OnModuleInit {
     );
   }
 
+  private buildAdminListProductPlantDetailsStages(): any[] {
+    return [
+      {
+        $lookup: {
+          from: 'states',
+          localField: 'stateId',
+          foreignField: '_id',
+          as: 'state',
+        },
+      },
+      {
+        $unwind: {
+          path: '$state',
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      {
+        $lookup: {
+          from: 'countries',
+          localField: 'countryId',
+          foreignField: '_id',
+          as: 'country',
+        },
+      },
+      {
+        $unwind: {
+          path: '$country',
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      {
+        $project: {
+          _id: 1,
+          productPlantId: 1,
+          productId: 1,
+          eoiNo: 1,
+          urnNo: 1,
+          plantName: 1,
+          plantLocation: 1,
+          additionalPlantInfo: {
+            $ifNull: ['$additionalPlantInfo', '$additional_plant_info'],
+          },
+          countryId: 1,
+          stateId: 1,
+          city: 1,
+          plantStatus: 1,
+          createdDate: 1,
+          stateName: {
+            $ifNull: [
+              '$state.stateName',
+              { $ifNull: ['$state.state_name', '$state.name'] },
+            ],
+          },
+          countryName: {
+            $ifNull: [
+              '$country.countryName',
+              { $ifNull: ['$country.country_name', '$country.name'] },
+            ],
+          },
+        },
+      },
+    ];
+  }
+
+  private buildAdminManufacturerPagePlantStages(): any[] {
+    return [
+      {
+        $set: {
+          _adminListProductIds: {
+            $reduce: {
+              input: { $ifNull: ['$urns', []] },
+              initialValue: [],
+              in: {
+                $concatArrays: [
+                  '$$value',
+                  {
+                    $map: {
+                      input: { $ifNull: ['$$this.eoiDocs', []] },
+                      as: 'eoi',
+                      in: '$$eoi._id',
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: 'product_plants',
+          localField: '_adminListProductIds',
+          foreignField: 'productId',
+          pipeline: [
+            { $match: matchActiveProductPlants() },
+            ...this.buildAdminListProductPlantDetailsStages(),
+          ],
+          as: '_adminListPlants',
+        },
+      },
+      {
+        $set: {
+          urns: {
+            $map: {
+              input: { $ifNull: ['$urns', []] },
+              as: 'urn',
+              in: {
+                $mergeObjects: [
+                  '$$urn',
+                  {
+                    eoiDocs: {
+                      $map: {
+                        input: { $ifNull: ['$$urn.eoiDocs', []] },
+                        as: 'eoi',
+                        in: {
+                          $mergeObjects: [
+                            '$$eoi',
+                            {
+                              plants: {
+                                $filter: {
+                                  input: '$_adminListPlants',
+                                  as: 'plant',
+                                  cond: {
+                                    $eq: [
+                                      '$$plant.productId',
+                                      '$$eoi._id',
+                                    ],
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        $project: {
+          _adminListProductIds: 0,
+          _adminListPlants: 0,
+        },
+      },
+    ];
+  }
+
   private buildAdminListRowBase(
     dto: AdminListProductsDto,
     locationProductIds: Types.ObjectId[] | null = null,
@@ -9706,6 +9875,7 @@ export class ProductRegistrationService implements OnModuleInit {
       requirePublicWebsiteManufacturerVisibility?: boolean;
       usePublicWebsiteProductVisibility?: boolean;
       scopedProductIds?: number[] | null;
+      includeResponseLookups?: boolean;
       /**
        * When false, skip product_plants → states/countries joins.
        * Use for facet count/total branches and URN summary (plants are loaded
@@ -9858,6 +10028,23 @@ export class ProductRegistrationService implements OnModuleInit {
       }
     }
 
+    const statuses = (() => {
+      for (const c of [dto.status, dto.productStatus, dto.product_status]) {
+        if (Array.isArray(c) && c.length > 0) {
+          return c;
+        }
+      }
+      return [];
+    })();
+
+    let statusMatch: Record<string, unknown> | null = null;
+    if (options?.usePublicWebsiteProductVisibility) {
+      statusMatch = matchWebsitePublicCertifiedProducts({}, now);
+    } else if (statuses.length > 0) {
+      // These filters only reference product fields, so apply them before joins.
+      statusMatch = this.buildVendorListProductStatusMatch(statuses);
+    }
+
     const basePipeline: any[] = [];
     if (Object.keys(nativeMatch).length > 0) {
       basePipeline.push({ $match: nativeMatch });
@@ -9889,22 +10076,61 @@ export class ProductRegistrationService implements OnModuleInit {
         $match: matchManufacturerEcolabelProductsVisible(),
       });
     }
-    basePipeline.push(
-      {
-        $lookup: {
-          from: 'categories',
-          localField: 'categoryId',
-          foreignField: '_id',
-          as: 'category',
+
+    const includeResponseLookups = options?.includeResponseLookups !== false;
+    const manufacturerNames = this.resolveAdminListManufacturerNames(dto);
+    const hasSearch = Boolean(dto.search && dto.search.trim() !== '');
+    const needsManufacturerLookup =
+      includeResponseLookups ||
+      options?.requirePublicWebsiteManufacturerVisibility ||
+      Boolean(manufacturerNames && manufacturerNames.length > 0) ||
+      hasSearch;
+    const needsCategoryLookup =
+      includeResponseLookups ||
+      Boolean(sectorFilterIds && sectorFilterIds.length > 0);
+
+    if (needsManufacturerLookup) {
+      basePipeline.push(
+        {
+          $lookup: {
+            from: 'manufacturers',
+            localField: 'manufacturerId',
+            foreignField: '_id',
+            as: 'manufacturer',
+          },
         },
-      },
-      {
-        $unwind: {
-          path: '$category',
-          preserveNullAndEmptyArrays: true,
+        {
+          $unwind: {
+            path: '$manufacturer',
+            preserveNullAndEmptyArrays: true,
+          },
         },
-      },
-    );
+      );
+      if (options?.requirePublicWebsiteManufacturerVisibility) {
+        basePipeline.push({
+          $match: matchPublicWebsiteManufacturerVisibility(),
+        });
+      }
+    }
+
+    if (needsCategoryLookup) {
+      basePipeline.push(
+        {
+          $lookup: {
+            from: 'categories',
+            localField: 'categoryId',
+            foreignField: '_id',
+            as: 'category',
+          },
+        },
+        {
+          $unwind: {
+            path: '$category',
+            preserveNullAndEmptyArrays: true,
+          },
+        },
+      );
+    }
     if (sectorFilterIds && sectorFilterIds.length > 0) {
       basePipeline.push({
         $match: { 'category.sector': { $in: sectorFilterIds } },
@@ -9923,100 +10149,46 @@ export class ProductRegistrationService implements OnModuleInit {
                 ...matchActiveProductPlants(),
               },
             },
-            {
-              $lookup: {
-                from: 'states',
-                localField: 'stateId',
-                foreignField: '_id',
-                as: 'state',
-              },
-            },
-            {
-              $unwind: {
-                path: '$state',
-                preserveNullAndEmptyArrays: true,
-              },
-            },
-            {
-              $lookup: {
-                from: 'countries',
-                localField: 'countryId',
-                foreignField: '_id',
-                as: 'country',
-              },
-            },
-            {
-              $unwind: {
-                path: '$country',
-                preserveNullAndEmptyArrays: true,
-              },
-            },
-            {
-              $project: {
-                _id: 1,
-                productPlantId: 1,
-                productId: 1,
-                eoiNo: 1,
-                urnNo: 1,
-                plantName: 1,
-                plantLocation: 1,
-                additionalPlantInfo: {
-                  $ifNull: ['$additionalPlantInfo', '$additional_plant_info'],
-                },
-                countryId: 1,
-                stateId: 1,
-                city: 1,
-                plantStatus: 1,
-                createdDate: 1,
-                stateName: {
-                  $ifNull: [
-                    '$state.stateName',
-                    { $ifNull: ['$state.state_name', '$state.name'] },
-                  ],
-                },
-                countryName: {
-                  $ifNull: [
-                    '$country.countryName',
-                    { $ifNull: ['$country.country_name', '$country.name'] },
-                  ],
-                },
-              },
-            },
+            ...this.buildAdminListProductPlantDetailsStages(),
           ],
           as: 'plants',
         },
       });
-    } else {
+    } else if (includeResponseLookups) {
       basePipeline.push({ $addFields: { plants: [] } });
     }
-    basePipeline.push(
-      {
-        $lookup: {
-          from: 'sectors',
-          let: { sid: '$category.sector' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [{ $ne: ['$$sid', null] }, { $eq: ['$id', '$$sid'] }],
+    if (includeResponseLookups) {
+      basePipeline.push(
+        {
+          $lookup: {
+            from: 'sectors',
+            let: { sid: '$category.sector' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $ne: ['$$sid', null] },
+                      { $eq: ['$id', '$$sid'] },
+                    ],
+                  },
                 },
               },
-            },
-            { $limit: 1 },
-            { $project: { _id: 0, name: 1 } },
-          ],
-          as: '_adminSectorDoc',
+              { $limit: 1 },
+              { $project: { _id: 0, name: 1 } },
+            ],
+            as: '_adminSectorDoc',
+          },
         },
-      },
-      {
-        $unwind: {
-          path: '$_adminSectorDoc',
-          preserveNullAndEmptyArrays: true,
+        {
+          $unwind: {
+            path: '$_adminSectorDoc',
+            preserveNullAndEmptyArrays: true,
+          },
         },
-      },
-    );
+      );
+    }
 
-    const manufacturerNames = this.resolveAdminListManufacturerNames(dto);
     if (manufacturerNames && manufacturerNames.length > 0) {
       const escaped = manufacturerNames.map(
         (name) => new RegExp(`^${this.escapeRegexLiteral(name)}$`, 'i'),
@@ -10049,27 +10221,8 @@ export class ProductRegistrationService implements OnModuleInit {
       });
     }
 
-    const statuses = (() => {
-      for (const c of [dto.status, dto.productStatus, dto.product_status]) {
-        if (Array.isArray(c) && c.length > 0) {
-          return c;
-        }
-      }
-      return [];
-    })();
-
-    let statusMatch: Record<string, unknown> | null = null;
-    if (options?.usePublicWebsiteProductVisibility) {
-      statusMatch = matchWebsitePublicCertifiedProducts({}, now);
-    } else if (statuses.length > 0) {
-      // Same status semantics as vendor list / dashboard KPIs:
-      // status=[2] → active certified only (excludes expired certificates).
-      // status=[4] → expired/discontinued.
-      statusMatch = this.buildVendorListProductStatusMatch(statuses);
-    }
-
     const rowBase: any[] = [...basePipeline];
-    if (statusMatch) {
+    if (options?.usePublicWebsiteProductVisibility && statusMatch) {
       rowBase.push({ $match: statusMatch });
     }
 
@@ -10093,6 +10246,7 @@ export class ProductRegistrationService implements OnModuleInit {
     options?: { requirePublicWebsiteManufacturerVisibility?: boolean },
   ) {
     const cacheKey = this.buildAdminProductListCacheKey(dto, scope);
+    const cacheReadStartedAt = Date.now();
     try {
       const cached = await this.redisService.get<{
         message: string;
@@ -10103,6 +10257,12 @@ export class ProductRegistrationService implements OnModuleInit {
         productCount?: number;
         statusCounts: Record<string, number>;
       }>(cacheKey);
+      const cacheReadDurationMs = Date.now() - cacheReadStartedAt;
+      if (cacheReadDurationMs >= 1000) {
+        this.logger.warn(
+          `Admin product list Redis read took ${cacheReadDurationMs}ms`,
+        );
+      }
       if (cached && Array.isArray(cached.data)) {
         return cached;
       }
@@ -10157,7 +10317,7 @@ export class ProductRegistrationService implements OnModuleInit {
       requirePublicWebsiteManufacturerVisibility:
         options?.requirePublicWebsiteManufacturerVisibility,
     });
-    // Counts/totals do not need plantDetails — skip plants→geo joins (major cost).
+    // Count facets only need product fields; skip presentation and plant/geo joins.
     const { rowBase: leanRowBase } = this.buildAdminListRowBase(
       dto,
       locationProductIds,
@@ -10278,6 +10438,7 @@ export class ProductRegistrationService implements OnModuleInit {
       { $count: 'count' },
     ];
 
+    const aggregationStartedAt = Date.now();
     const facetResult = await this.productModel
       .aggregate([
         {
@@ -10286,6 +10447,7 @@ export class ProductRegistrationService implements OnModuleInit {
               ...manufacturerGroupPipeline,
               { $skip: skip },
               { $limit: limit },
+              ...this.buildAdminManufacturerPagePlantStages(),
               {
                 $project: {
                   _id: 0,
@@ -10314,6 +10476,12 @@ export class ProductRegistrationService implements OnModuleInit {
         },
       ])
       .exec();
+    const aggregationDurationMs = Date.now() - aggregationStartedAt;
+    if (aggregationDurationMs >= 1000) {
+      this.logger.warn(
+        `Admin product list Mongo aggregation took ${aggregationDurationMs}ms`,
+      );
+    }
 
     const payload = facetResult[0] ?? {
       data: [],

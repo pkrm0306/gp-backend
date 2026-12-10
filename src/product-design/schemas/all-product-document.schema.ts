@@ -68,3 +68,14 @@ export class AllProductDocument {
 
 export const AllProductDocumentSchema =
   SchemaFactory.createForClass(AllProductDocument);
+
+// Performance: this collection is read on every URN tab/document sync and is
+// $lookup-joined ~10x in the admin URN-details pipeline. Without these keys
+// each read is a collection scan. See QUERY_API_OPTIMIZATION_AUDIT.md (F1).
+AllProductDocumentSchema.index({ urnNo: 1, documentForm: 1, isDeleted: 1 });
+AllProductDocumentSchema.index({
+  urnNo: 1,
+  vendorId: 1,
+  documentForm: 1,
+  isDeleted: 1,
+});

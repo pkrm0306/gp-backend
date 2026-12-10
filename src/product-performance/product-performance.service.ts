@@ -374,13 +374,16 @@ export class ProductPerformanceService implements OnModuleInit {
 
     if (uploadedFiles.length) {
       const docsToInsert = [];
+      const productDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(
+          uploadedFiles.length,
+        );
       for (let i = 0; i < uploadedFiles.length; i++) {
         const file = uploadedFiles[i];
         const uploaded = await this.saveFileToUrnFolder(file, urnNo);
         createdFileFullPaths.push(uploaded.fileUrl);
 
-        const productDocumentId =
-          await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = productDocumentIds[i];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,
@@ -458,9 +461,13 @@ export class ProductPerformanceService implements OnModuleInit {
     }
 
     const docs = [];
-    for (const row of normalizedReports) {
+    const productPerformanceTestReportIds =
+      await this.sequenceHelper.reserveProductPerformanceTestReportIds(
+        normalizedReports.length,
+      );
+    for (const [index, row] of normalizedReports.entries()) {
       const productPerformanceTestReportId =
-        await this.sequenceHelper.getProductPerformanceTestReportId();
+        productPerformanceTestReportIds[index];
       docs.push({
         productPerformanceTestReportId,
         urnNo,

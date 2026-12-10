@@ -194,6 +194,7 @@ async function bootstrap() {
     AppModule,
     new ExpressAdapter(server),
   );
+  app.enableShutdownHooks();
 
   // Do NOT enable blanket `trust proxy` / `app.set('trust proxy', true)`.
   // Behind Nginx/ALB/Render, set trust proxy only to the specific hop count or

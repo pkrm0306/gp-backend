@@ -155,6 +155,7 @@ export class InquiryReminderService {
         {
           cc: cc.length ? cc : undefined,
           skipAdminCc: true,
+          immediate: true,
         },
       );
     } catch (err) {

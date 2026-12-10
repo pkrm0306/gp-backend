@@ -31,3 +31,7 @@ export class RawMaterialsHazardousProducts {
 export const RawMaterialsHazardousProductsSchema = SchemaFactory.createForClass(
   RawMaterialsHazardousProducts,
 );
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsHazardousProductsSchema.index({ urnNo: 1, vendorId: 1 });

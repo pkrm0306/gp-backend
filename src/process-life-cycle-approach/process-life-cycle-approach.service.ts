@@ -315,8 +315,12 @@ export class ProcessLifeCycleApproachService implements OnModuleInit {
           .exec();
 
       const docsToInsert = [];
+      const reportsDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(
+          lcaReportsFilePaths.length,
+        );
       for (let i = 0; i < lcaReportsFilePaths.length; i++) {
-        const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = reportsDocumentIds[i];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,
@@ -332,8 +336,12 @@ export class ProcessLifeCycleApproachService implements OnModuleInit {
           updatedDate: now,
         });
       }
+      const implementationDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(
+          lcaImplementationFilePaths.length,
+        );
       for (let i = 0; i < lcaImplementationFilePaths.length; i++) {
-        const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = implementationDocumentIds[i];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,

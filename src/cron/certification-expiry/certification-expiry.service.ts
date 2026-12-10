@@ -648,6 +648,7 @@ export class CertificationExpiryService {
       undefined,
       {
         cc: ccFiltered.length ? ccFiltered : undefined,
+        immediate: true,
       },
     );
     if (!ok) {

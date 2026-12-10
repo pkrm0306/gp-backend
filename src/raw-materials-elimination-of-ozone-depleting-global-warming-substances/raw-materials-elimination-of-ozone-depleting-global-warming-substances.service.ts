@@ -106,13 +106,15 @@ export class RawMaterialsEliminationOfOzoneDepletingGlobalWarmingSubstancesServi
       });
 
       const documents = [];
-      for (const file of uploadFiles) {
+      const productDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(uploadFiles.length);
+      for (const [index, file] of uploadFiles.entries()) {
         const storedRelativePath = await this.saveFileToUrnFolder(
           file,
           urnNo,
           'ozone_depleting_global_warming_supporting_document',
         );
-        const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = productDocumentIds[index];
         const doc = await this.allProductDocumentModel.create({
           productDocumentId,
           vendorId: vendorObjectId,

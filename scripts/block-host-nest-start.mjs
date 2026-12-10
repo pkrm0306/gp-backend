@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Prevents running Nest on the host. API must run inside Docker (see npm run start:dev).
+ * Prevents running Nest on the host. API must run inside Docker (see pnpm run start:dev).
  */
 import fs from 'node:fs';
 
@@ -11,8 +11,8 @@ const inDocker =
 
 if (!inDocker) {
   console.error('\n[greenpro] The API must run inside Docker.\n');
-  console.error('  npm run start:dev          # start API + Redis (attached logs)');
-  console.error('  npm run start:dev -- -d    # start detached');
-  console.error('  npm run docker:logs        # follow API logs when detached\n');
+  console.error('  pnpm run start:dev          # start API + Redis (attached logs)');
+  console.error('  pnpm run start:dev -- -d    # start detached');
+  console.error('  pnpm run docker:logs        # follow API logs when detached\n');
   process.exit(1);
 }

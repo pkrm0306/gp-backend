@@ -10,7 +10,15 @@ describe('ProductPerformanceService test report rows', () => {
       {} as any,
       {} as any,
       {} as any,
-      { getProductPerformanceId: jest.fn(), getProductDocumentId: jest.fn() } as any,
+      {
+        getProductPerformanceId: jest.fn(),
+        reserveProductDocumentIds: jest.fn(async (count: number) =>
+          Array.from({ length: count }, (_, index) => index + 1),
+        ),
+        reserveProductPerformanceTestReportIds: jest.fn(async (count: number) =>
+          Array.from({ length: count }, (_, index) => index + 1),
+        ),
+      } as any,
       {} as any,
     );
   }

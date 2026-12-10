@@ -411,9 +411,12 @@ export class ProcessProductStewardshipService implements OnModuleInit {
       // Insert uploaded documents into all_product_documents (master table)
       if (seaFilePaths.length > 0) {
         const docsToInsert = [];
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            seaFilePaths.length,
+          );
         for (let i = 0; i < seaFilePaths.length; i++) {
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           docsToInsert.push({
             productDocumentId,
             vendorId: vendorObjectId,
@@ -450,9 +453,12 @@ export class ProcessProductStewardshipService implements OnModuleInit {
 
       if (qmFilePaths.length > 0) {
         const docsToInsert = [];
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            qmFilePaths.length,
+          );
         for (let i = 0; i < qmFilePaths.length; i++) {
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           docsToInsert.push({
             productDocumentId,
             vendorId: vendorObjectId,
@@ -489,9 +495,12 @@ export class ProcessProductStewardshipService implements OnModuleInit {
 
       if (eprFilePaths.length > 0) {
         const docsToInsert = [];
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            eprFilePaths.length,
+          );
         for (let i = 0; i < eprFilePaths.length; i++) {
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           docsToInsert.push({
             productDocumentId,
             vendorId: vendorObjectId,

@@ -30,7 +30,9 @@ describe('EmailService branded shell', () => {
       return map[key];
     });
 
-    service = new EmailService({ get: configGet } as any);
+    service = new EmailService({ get: configGet } as any, {
+      isEnabled: false,
+    } as any);
     (service as any).transporters = [
       {
         label: 'mailtrap',

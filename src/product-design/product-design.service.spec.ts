@@ -30,7 +30,11 @@ describe('ProductDesignService measures idempotency', () => {
       {} as any,
       {} as any,
       {} as any,
-      { getProductDesignMeasureId: jest.fn(async () => ++seq) } as any,
+      {
+        reserveProductDesignMeasureIds: jest.fn(async (count: number) =>
+          Array.from({ length: count }, () => ++seq),
+        ),
+      } as any,
       { notifyAfterDocumentsUploaded: jest.fn() } as any,
       {} as any,
     );

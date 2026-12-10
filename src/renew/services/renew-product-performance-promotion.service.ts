@@ -266,7 +266,11 @@ export class RenewProductPerformancePromotionService {
     }
 
     const seen = new Set<string>();
-    const docs = [];
+    const uniqueRows: Array<{
+      row: (typeof rows)[number];
+      normalizedProductName: string;
+      normalizedTestReportFileName: string;
+    }> = [];
     for (const row of rows) {
       const normalizedProductName =
         normalizedProductNameKey(row.productName) ||
@@ -278,9 +282,23 @@ export class RenewProductPerformancePromotionService {
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
 
-      docs.push({
-        productPerformanceTestReportId:
-          await this.sequenceHelper.getProductPerformanceTestReportId(),
+      uniqueRows.push({
+        row,
+        normalizedProductName,
+        normalizedTestReportFileName,
+      });
+    }
+
+    const reportIds =
+      await this.sequenceHelper.reserveProductPerformanceTestReportIds(
+        uniqueRows.length,
+      );
+    const docs = uniqueRows.map(
+      (
+        { row, normalizedProductName, normalizedTestReportFileName },
+        index,
+      ) => ({
+        productPerformanceTestReportId: reportIds[index],
         urnNo,
         vendorId,
         processProductPerformanceId,
@@ -290,8 +308,8 @@ export class RenewProductPerformancePromotionService {
         normalizedTestReportFileName,
         createdDate: now,
         updatedDate: now,
-      });
-    }
+      }),
+    );
 
     if (docs.length) {
       await this.ppTestReportModel.insertMany(docs, session ? { session } : {});

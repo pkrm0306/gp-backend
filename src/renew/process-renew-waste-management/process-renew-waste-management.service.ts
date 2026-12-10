@@ -202,9 +202,13 @@ export class ProcessRenewWasteManagementService {
         .exec();
 
       const newDocRows = [];
+      const productDocumentIds =
+        await this.sequenceHelper.reserveRenewProductDocumentIds(
+          filePaths.length,
+        );
       for (let i = 0; i < filePaths.length; i++) {
         newDocRows.push({
-          productDocumentId: await this.sequenceHelper.getRenewProductDocumentId(),
+          productDocumentId: productDocumentIds[i],
           documentFormSubsection: 'wm_supporting_documents',
           documentName: path.basename(filePaths[i]),
           documentOriginalName: uploadedFiles[i].originalname,

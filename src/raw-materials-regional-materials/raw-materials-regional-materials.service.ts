@@ -131,10 +131,12 @@ export class RawMaterialsRegionalMaterialsService {
     });
 
     const documents: RegionalMaterialsProductDocumentRow[] = [];
+    const productDocumentIds =
+      await this.sequenceHelper.reserveProductDocumentIds(uploadFiles.length);
     for (let i = 0; i < uploadFiles.length; i++) {
       const file = uploadFiles[i];
       const uploaded = await this.saveFileToUrnFolder(file, urnNo);
-      const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+      const productDocumentId = productDocumentIds[i];
       const masterDoc = await this.allProductDocumentModel.create({
         productDocumentId,
         vendorId: vendorObjectId,
@@ -268,9 +270,16 @@ export class RawMaterialsRegionalMaterialsService {
 
       assertUnitYearFieldsPositive(meaningfulUnits);
 
-      for (const unit of meaningfulUnits) {
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_regional_materials_id',
+        'raw_materials_regional_materials',
+        'rawMaterialsRegionalMaterialsId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
         const mapped = mapRawMaterialsStandardGridUnitForSave(unit);
-        const id = await this.sequenceHelper.getRawMaterialsRegionalMaterialsId();
+        const id = unitIds[unitIndex];
         docsToCreate.push({
           rawMaterialsRegionalMaterialsId: id,
           urnNo,

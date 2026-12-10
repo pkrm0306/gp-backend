@@ -293,9 +293,13 @@ export class ProcessManufacturingService implements OnModuleInit {
         .exec();
 
       const docsToInsert = [];
+      const energyConservationDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(
+          energyConservationUploads.length,
+        );
       for (let i = 0; i < energyConservationUploads.length; i++) {
         const uploaded = energyConservationUploads[i];
-        const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = energyConservationDocumentIds[i];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,
@@ -312,9 +316,13 @@ export class ProcessManufacturingService implements OnModuleInit {
           updatedDate: now,
         });
       }
+      const energyConsumptionDocumentIds =
+        await this.sequenceHelper.reserveProductDocumentIds(
+          energyConsumptionUploads.length,
+        );
       for (let i = 0; i < energyConsumptionUploads.length; i++) {
         const uploaded = energyConsumptionUploads[i];
-        const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+        const productDocumentId = energyConsumptionDocumentIds[i];
         docsToInsert.push({
           productDocumentId,
           vendorId: vendorObjectId,

@@ -368,12 +368,13 @@ export class RawMaterialsHazardousProductsService {
     const documents: ReturnType<
       RawMaterialsHazardousProductsService['mapDocument']
     >[] = [];
+    const productDocumentIds =
+      await this.sequenceHelper.reserveProductDocumentIds(uploadedFiles.length);
     for (let i = 0; i < uploadedFiles.length; i++) {
       const file = uploadedFiles[i];
       const uploaded = await this.saveFileToUrnFolder(file, urnNo);
       createdFileFullPaths.push(uploaded.fileUrl);
-      const productDocumentId =
-        await this.sequenceHelper.getProductDocumentId();
+      const productDocumentId = productDocumentIds[i];
       const linkFormPrimaryId =
         i === 0 && firstProductRowId ? firstProductRowId : productDocumentId;
       const inserted = await this.allProductDocumentModel.create(
@@ -475,9 +476,14 @@ export class RawMaterialsHazardousProductsService {
       );
 
       const docsToInsert = [];
-      for (const row of meaningfulRows) {
-        const id =
-          await this.sequenceHelper.getRawMaterialsHazardousProductsId();
+      const ids = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_hazardous_products_id',
+        'raw_materials_hazardous_products',
+        'rawMaterialsHazardousProductsId',
+        meaningfulRows.length,
+      );
+      for (const [index, row] of meaningfulRows.entries()) {
+        const id = ids[index];
         docsToInsert.push({
           rawMaterialsHazardousProductsId: id,
           urnNo,

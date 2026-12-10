@@ -319,10 +319,13 @@ export class ProcessRenewProductPerformanceService {
     }
 
     const docs = [];
-    for (const row of normalizedReports) {
+    const reportIds =
+      await this.sequenceHelper.reserveRenewProductPerformanceTestReportIds(
+        normalizedReports.length,
+      );
+    for (const [index, row] of normalizedReports.entries()) {
       docs.push({
-        processRenewProductPerformanceTestReportId:
-          await this.sequenceHelper.getProcessRenewProductPerformanceTestReportId(),
+        processRenewProductPerformanceTestReportId: reportIds[index],
         urnNo,
         renewalCycleId: renewalCycleObjectId,
         vendorId: vendorObjectId,
@@ -501,12 +504,16 @@ export class ProcessRenewProductPerformanceService {
         .session(session);
       let actionPrior = priorInSlot;
       const docsToInsert: Array<Record<string, unknown>> = [];
+      const productDocumentIds =
+        await this.sequenceHelper.reserveRenewProductDocumentIds(
+          uploadedFiles.length,
+        );
       for (let i = 0; i < uploadedFiles.length; i++) {
         const file = uploadedFiles[i];
         const uploaded = await uploadFile(file, renewUploadPath(urnNo));
         createdFileFullPaths.push(uploaded.fileUrl);
         docsToInsert.push({
-          productDocumentId: await this.sequenceHelper.getRenewProductDocumentId(),
+          productDocumentId: productDocumentIds[i],
           vendorId: vendorObjectId,
           manufacturerId: manufacturerObjectId,
           urnNo,

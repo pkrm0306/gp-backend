@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { RedisService } from '../common/redis/redis.service';
 import {
   Product,
   ProductDocument,
@@ -29,8 +30,13 @@ import {
   vendorActiveProductMatch,
 } from './vendor-dashboard.util';
 
+/** Cache TTL for expensive dashboard aggregations (seconds). See QUERY_API_OPTIMIZATION_AUDIT.md (F5). */
+const CACHE_TTL_SECONDS = 120;
+
 @Injectable()
 export class VendorDashboardOverviewService {
+  private readonly logger = new Logger(VendorDashboardOverviewService.name);
+
   constructor(
     @InjectModel(Product.name)
     private readonly productModel: Model<ProductDocument>,
@@ -38,9 +44,54 @@ export class VendorDashboardOverviewService {
     private readonly paymentDetailsModel: Model<PaymentDetailsDocument>,
     @InjectModel(ActivityLog.name)
     private readonly activityLogModel: Model<ActivityLogDocument>,
+    private readonly redis: RedisService,
   ) {}
 
-  async getOverview(vendorId: Types.ObjectId): Promise<VendorDashboardOverview> {
+  /**
+   * Read-through cache wrapper (same pattern as
+   * admin-dashboard-optimized.service.ts `cached()`). Failures are logged and
+   * the loader still runs, so a Redis outage degrades to uncached reads.
+   */
+  private async cached<T>(
+    segment: string,
+    cacheParts: Array<string | number | boolean | undefined | null>,
+    loader: () => Promise<T>,
+    ttl = CACHE_TTL_SECONDS,
+  ): Promise<T> {
+    const key = this.redis.buildKey('vendor-dashboard', segment, ...cacheParts);
+    try {
+      const hit = await this.redis.get<T>(key);
+      if (hit != null) return hit;
+    } catch (err) {
+      this.logger.warn(
+        `Cache get failed (${segment}): ${(err as Error).message}`,
+      );
+    }
+
+    const value = await loader();
+
+    try {
+      await this.redis.set(key, value, ttl);
+    } catch (err) {
+      this.logger.warn(
+        `Cache set failed (${segment}): ${(err as Error).message}`,
+      );
+    }
+
+    return value;
+  }
+
+  async getOverview(
+    vendorId: Types.ObjectId,
+  ): Promise<VendorDashboardOverview> {
+    return this.cached('overview', [vendorId.toString()], () =>
+      this.loadOverview(vendorId),
+    );
+  }
+
+  private async loadOverview(
+    vendorId: Types.ObjectId,
+  ): Promise<VendorDashboardOverview> {
     const now = new Date();
     const year = now.getFullYear();
     const baseMatch = vendorActiveProductMatch(vendorId);
@@ -335,8 +386,24 @@ export class VendorDashboardOverviewService {
     requestedYears?: number[],
     urnNo?: string,
   ) {
-    const baseMatch = vendorActiveProductMatch(vendorId);
     const scopedUrn = urnNo?.trim() || null;
+    return this.cached(
+      'outcomes',
+      [
+        vendorId.toString(),
+        (requestedYears ?? []).join(','),
+        scopedUrn ?? 'all',
+      ],
+      () => this.loadProductOutcomesChart(vendorId, requestedYears, scopedUrn),
+    );
+  }
+
+  private async loadProductOutcomesChart(
+    vendorId: Types.ObjectId,
+    requestedYears: number[] | undefined,
+    scopedUrn: string | null,
+  ) {
+    const baseMatch = vendorActiveProductMatch(vendorId);
     if (scopedUrn) {
       baseMatch.urnNo = scopedUrn;
     }

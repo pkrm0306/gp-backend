@@ -73,7 +73,9 @@ describe('RenewProductPerformancePromotionService', () => {
 
     (service as any).sequenceHelper = {
       getProductPerformanceId: jest.fn(async () => 55),
-      getProductPerformanceTestReportId: jest.fn(async () => ++nextReportId),
+      reserveProductPerformanceTestReportIds: jest.fn(async (count: number) =>
+        Array.from({ length: count }, () => ++nextReportId),
+      ),
     };
 
     return {

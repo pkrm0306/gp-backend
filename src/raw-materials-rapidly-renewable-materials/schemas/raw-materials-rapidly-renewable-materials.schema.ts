@@ -59,3 +59,7 @@ export class RawMaterialsRapidlyRenewableMaterials {
 
 export const RawMaterialsRapidlyRenewableMaterialsSchema =
   SchemaFactory.createForClass(RawMaterialsRapidlyRenewableMaterials);
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsRapidlyRenewableMaterialsSchema.index({ urnNo: 1, vendorId: 1 });

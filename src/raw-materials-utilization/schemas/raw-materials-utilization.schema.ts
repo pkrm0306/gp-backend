@@ -28,3 +28,7 @@ export class RawMaterialsUtilization {
 export const RawMaterialsUtilizationSchema = SchemaFactory.createForClass(
   RawMaterialsUtilization,
 );
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsUtilizationSchema.index({ urnNo: 1, vendorId: 1 });

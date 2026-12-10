@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import SMTPTransport from 'nodemailer/lib/smtp-transport';
@@ -14,6 +14,12 @@ import {
   highlightTerm,
   mergeGreenProEmailAttachments,
 } from '../email/greenpro-email-layout';
+import type {
+  EmailJobData,
+  EmailJobOptions,
+  EmailQueuePort,
+} from '../email-queue/email-job.types';
+import { EMAIL_QUEUE_SERVICE } from '../email-queue/email-job.types';
 
 type SmtpEndpointConfig = {
   label: string;
@@ -24,6 +30,11 @@ type SmtpEndpointConfig = {
   user: string;
   pass: string;
   from?: string;
+};
+
+type SendEmailOptions = EmailJobOptions & {
+  /** Deliver synchronously (bypass the queue). */
+  immediate?: boolean;
 };
 
 @Injectable()
@@ -161,7 +172,11 @@ export class EmailService {
     );
   }
 
-  constructor(private configService: ConfigService) {
+  constructor(
+    private configService: ConfigService,
+    @Inject(EMAIL_QUEUE_SERVICE)
+    private readonly emailQueue: EmailQueuePort,
+  ) {
     // Primary SMTP (Gmail when SMTP_SERVER_* points at smtp.gmail.com / service=gmail).
     // Also still accepts Mailtrap here for backward compatibility.
     const primaryService =
@@ -278,23 +293,66 @@ export class EmailService {
     }
   }
 
+  /**
+   * Public entry point used by every email flow.
+   *
+   * Queues the job and returns immediately unless:
+   * - `immediate: true` is requested (caller needs a real delivery result),
+   * - the email carries attachments (Buffers must not go into Redis), or
+   * - the queue is disabled/unavailable (inline fire-and-forget fallback).
+   */
   async sendEmail(
     to: string,
     subject: string,
     htmlBody: string,
     textBody?: string,
-    options?: {
-      rawHtml?: boolean;
-      cc?: string | string[];
-      bcc?: string | string[];
-      /** Use only Gmail/SMTP (skip Mailtrap capture). */
-      primaryOnly?: boolean;
-      /** Vendor-facing mail — do not CC admin ops addresses. */
-      skipAdminCc?: boolean;
-      /** Nodemailer attachments (supports inline CID images). */
-      attachments?: nodemailer.SendMailOptions['attachments'];
-    },
+    options?: SendEmailOptions,
   ): Promise<boolean> {
+    const job: EmailJobData = {
+      to,
+      subject,
+      htmlBody,
+      textBody,
+      options: this.toJobOptions(options),
+    };
+
+    const shouldQueue =
+      this.emailQueue.isEnabled &&
+      options?.immediate !== true &&
+      !options?.attachments?.length;
+
+    if (shouldQueue) {
+      try {
+        const queued = await this.emailQueue.enqueue(job);
+        if (queued) {
+          return true;
+        }
+      } catch {
+        // EmailQueueService already logged the reason.
+      }
+
+      // Queue disabled or enqueue failed — do not block the caller on SMTP.
+      this.sendInBackground(() => this.sendEmailNow(job));
+      return true;
+    }
+
+    return this.sendEmailNow(job);
+  }
+
+  private toJobOptions(
+    options?: SendEmailOptions,
+  ): EmailJobOptions | undefined {
+    if (!options) return undefined;
+    const { immediate: _immediate, ...rest } = options;
+    return rest;
+  }
+
+  /**
+   * Compose and deliver one email immediately. Also called by the BullMQ
+   * worker, so it never enqueues anything itself.
+   */
+  async sendEmailNow(job: EmailJobData): Promise<boolean> {
+    const { to, subject, htmlBody, textBody, options } = job;
     try {
       const disabledRaw =
         this.configService.get<string>('EMAIL_DISABLED') || 'false';
@@ -358,6 +416,7 @@ export class EmailService {
         text,
         fromDefault: defaultFrom,
         cc: ccList,
+        bcc: options?.bcc,
         primaryOnly: options?.primaryOnly === true,
         attachments,
       });
@@ -372,6 +431,7 @@ export class EmailService {
           html,
           text,
           fromDefault: defaultFrom,
+          bcc: options?.bcc,
           primaryOnly: options?.primaryOnly === true,
           attachments,
         });

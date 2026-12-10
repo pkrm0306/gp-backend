@@ -99,14 +99,20 @@ export class RawMaterialsUtilizationManufacturingUnitsService {
 
       assertUnitYearFieldsPositive(meaningfulUnits);
 
-      for (const unit of meaningfulUnits) {
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_utilization_manufacturing_units_id',
+        'raw_materials_utilization_manufacturing_units',
+        'rawMaterialsUtilizationManufacturingUnitsId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
         // if (Number(unit.year ?? 0) <= 0) {
         //   throw new BadRequestException(
         //     'year must be greater than 0 for each manufacturing unit',
         //   );
         // }
-        const id =
-          await this.sequenceHelper.getRawMaterialsUtilizationManufacturingUnitsId();
+        const id = unitIds[unitIndex];
         const mapped = mapRawMaterialsManufacturingUnitForSave(unit);
         rowsToInsert.push({
           rawMaterialsUtilizationManufacturingUnitsId: id,

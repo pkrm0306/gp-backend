@@ -112,3 +112,8 @@ export class ProcessWmManufacturingUnit {
 export const ProcessWmManufacturingUnitSchema = SchemaFactory.createForClass(
   ProcessWmManufacturingUnit,
 );
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load;
+// plant-merge also queries { urnNo, unitName } (see QUERY_API_OPTIMIZATION_AUDIT.md F2).
+ProcessWmManufacturingUnitSchema.index({ urnNo: 1, vendorId: 1 });
+ProcessWmManufacturingUnitSchema.index({ urnNo: 1, unitName: 1 });

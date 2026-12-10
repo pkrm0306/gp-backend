@@ -82,6 +82,8 @@ export class AdminSystemNotificationService {
     html: string;
     text?: string;
     ccGroups?: NotificationCcGroup[];
+    /** Deliver synchronously instead of queueing (used by one-shot scripts). */
+    immediate?: boolean;
   }): Promise<boolean> {
     const to = resolveAdminAlertTo(this.configService);
     if (!to) {
@@ -100,6 +102,7 @@ export class AdminSystemNotificationService {
       {
         cc: cc.length ? cc : undefined,
         primaryOnly: true,
+        immediate: input.immediate === true,
       },
     );
     if (ok) {

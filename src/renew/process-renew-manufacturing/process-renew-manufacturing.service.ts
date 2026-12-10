@@ -191,11 +191,15 @@ export class ProcessRenewManufacturingService {
         documentLink: string;
       }> = [];
 
-      for (const file of conservationUploads) {
+      const conservationDocumentIds =
+        await this.sequenceHelper.reserveRenewProductDocumentIds(
+          conservationUploads.length,
+        );
+      for (const [index, file] of conservationUploads.entries()) {
         const uploaded = await uploadFile(file, renewUploadPath(trimmedUrn));
         energyConservationSupportingDocuments = 1;
         newDocRows.push({
-          productDocumentId: await this.sequenceHelper.getRenewProductDocumentId(),
+          productDocumentId: conservationDocumentIds[index],
           documentFormSubsection: 'energy_conservation_supporting_documents',
           documentName: path.basename(uploaded.fileUrl),
           documentOriginalName: file.originalname,
@@ -203,11 +207,15 @@ export class ProcessRenewManufacturingService {
         });
       }
 
-      for (const file of consumptionUploads) {
+      const consumptionDocumentIds =
+        await this.sequenceHelper.reserveRenewProductDocumentIds(
+          consumptionUploads.length,
+        );
+      for (const [index, file] of consumptionUploads.entries()) {
         const uploaded = await uploadFile(file, renewUploadPath(trimmedUrn));
         energyConsumptionDocuments = 1;
         newDocRows.push({
-          productDocumentId: await this.sequenceHelper.getRenewProductDocumentId(),
+          productDocumentId: consumptionDocumentIds[index],
           documentFormSubsection: 'energy_consumption_documents',
           documentName: path.basename(uploaded.fileUrl),
           documentOriginalName: file.originalname,

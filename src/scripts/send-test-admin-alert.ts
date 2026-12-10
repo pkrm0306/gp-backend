@@ -5,23 +5,31 @@
  *   pnpm email:admin-test
  */
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { getModelToken } from '@nestjs/mongoose';
 import { NestFactory } from '@nestjs/core';
 import { Notification } from '../common/schemas/notification.schema';
-import { EmailModule } from '../common/email.module';
+import { EmailService } from '../common/services/email.service';
 import { AdminSystemNotificationService } from '../notifications/helpers/admin-system-notification.service';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env' }),
-    EmailModule,
   ],
   providers: [
     AdminSystemNotificationService,
     {
       provide: getModelToken(Notification.name),
       useValue: { create: async () => ({}) },
+    },
+    {
+      provide: EmailService,
+      useFactory: (config: ConfigService) =>
+        new EmailService(config, {
+          isEnabled: false,
+          enqueue: async () => false,
+        } as any),
+      inject: [ConfigService],
     },
   ],
 })
@@ -39,6 +47,7 @@ async function run() {
       html: '<p>Test admin alert — vendor registration OTP notification path.</p>',
       text: 'Test admin alert — vendor registration OTP notification path.',
       ccGroups: ['SHEshi'],
+      immediate: true,
     });
     console.log('\nOK — admin alert test email sent (check rmeghana184@gmail.com To/CC)\n');
   } finally {

@@ -231,10 +231,13 @@ export class ProcessInnovationService implements OnModuleInit {
           session,
         );
 
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            innovationImplementationDocumentsFilePaths.length,
+          );
         for (let i = 0; i < innovationImplementationDocumentsFilePaths.length; i++) {
           const tag = tags[i] ?? 'tech';
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           docsToInsert.push({
             productDocumentId,
             vendorId: vendorObjectId,

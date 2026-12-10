@@ -57,3 +57,7 @@ export class RawMaterialsRecycledContent {
 export const RawMaterialsRecycledContentSchema = SchemaFactory.createForClass(
   RawMaterialsRecycledContent,
 );
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsRecycledContentSchema.index({ urnNo: 1, vendorId: 1 });

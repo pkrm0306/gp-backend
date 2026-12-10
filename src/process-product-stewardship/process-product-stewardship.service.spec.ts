@@ -121,7 +121,9 @@ describe('ProcessProductStewardshipService DesiredState', () => {
       { startSession: jest.fn().mockResolvedValue(session) } as any,
       {
         getProcessProductStewardshipId: jest.fn(async () => ++seq),
-        getProductDocumentId: jest.fn(async () => ++seq),
+        reserveProductDocumentIds: jest.fn(async (count: number) =>
+          Array.from({ length: count }, () => ++seq),
+        ),
       } as any,
       { notifyAfterDocumentsUploaded: jest.fn() } as any,
       versioning as any,

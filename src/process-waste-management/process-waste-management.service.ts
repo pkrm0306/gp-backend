@@ -213,9 +213,12 @@ export class ProcessWasteManagementService implements OnModuleInit {
           session,
         );
         const docsToInsert = [];
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            wmSupportingDocumentsFilePaths.length,
+          );
         for (let i = 0; i < wmSupportingDocumentsFilePaths.length; i++) {
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           docsToInsert.push({
             productDocumentId,
             vendorId: vendorObjectId,

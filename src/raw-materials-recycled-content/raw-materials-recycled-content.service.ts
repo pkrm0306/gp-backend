@@ -178,9 +178,16 @@ export class RawMaterialsRecycledContentService {
 
       assertUnitYearFieldsPositive(meaningfulUnits);
 
-      for (const unit of meaningfulUnits) {
+      const unitIds = await this.sequenceHelper.reserveSequenceValuesSynced(
+        'raw_materials_recycled_content_id',
+        'raw_materials_recycled_content',
+        'rawMaterialsRecycledContentId',
+        meaningfulUnits.length,
+      );
+
+      for (const [unitIndex, unit] of meaningfulUnits.entries()) {
         const mapped = mapRawMaterialsStandardGridUnitForSave(unit);
-        const id = await this.sequenceHelper.getRawMaterialsRecycledContentId();
+        const id = unitIds[unitIndex];
 
         docsToCreate.push({
           rawMaterialsRecycledContentId: id,
@@ -213,6 +220,10 @@ export class RawMaterialsRecycledContentService {
           created[0]?.rawMaterialsRecycledContentId ??
           (await this.sequenceHelper.getProductDocumentId());
 
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const storedRelativePath = await this.saveFileToUrnFolder(
@@ -220,8 +231,7 @@ export class RawMaterialsRecycledContentService {
             urnNo,
             'recycled_content_supporting_document',
           );
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const masterDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,

@@ -15,7 +15,11 @@ import { EmailService } from '../common/services/email.service';
   providers: [
     {
       provide: EmailService,
-      useFactory: (config: ConfigService) => new EmailService(config),
+      useFactory: (config: ConfigService) =>
+        new EmailService(config, {
+          isEnabled: false,
+          enqueue: async () => false,
+        } as any),
       inject: [ConfigService],
     },
   ],
@@ -61,6 +65,7 @@ async function run() {
 
     await emailService.sendEmail(to, subject, html, undefined, {
       rawHtml: false,
+      immediate: true,
     });
 
     console.log(`\nOK — test email sent to ${to}\n`);

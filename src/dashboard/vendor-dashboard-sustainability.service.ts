@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { RedisService } from '../common/redis/redis.service';
 import {
   Product,
   ProductDocument,
@@ -47,8 +48,15 @@ export type VendorDashboardSustainabilityContributions =
     urnNo: string | null;
   };
 
+/** Cache TTL for expensive dashboard aggregations (seconds). See QUERY_API_OPTIMIZATION_AUDIT.md (F5). */
+const CACHE_TTL_SECONDS = 120;
+
 @Injectable()
 export class VendorDashboardSustainabilityService {
+  private readonly logger = new Logger(
+    VendorDashboardSustainabilityService.name,
+  );
+
   constructor(
     @InjectModel(Product.name)
     private readonly productModel: Model<ProductDocument>,
@@ -62,14 +70,51 @@ export class VendorDashboardSustainabilityService {
     private readonly recoveryModel: Model<RawMaterialsRecoveryDocument>,
     @InjectModel(RawMaterialsUtilizationRmc.name)
     private readonly utilizationRmcModel: Model<RawMaterialsUtilizationRmcDocument>,
+    private readonly redis: RedisService,
   ) {}
 
   async getSustainabilityContributions(
     vendorId: Types.ObjectId,
     urnNo?: string,
   ): Promise<VendorDashboardSustainabilityContributions> {
-    const now = new Date();
     const scopedUrn = urnNo?.trim() || null;
+    const key = this.redis.buildKey(
+      'vendor-dashboard',
+      'sustainability',
+      vendorId.toString(),
+      scopedUrn ?? 'all',
+    );
+    try {
+      const hit =
+        await this.redis.get<VendorDashboardSustainabilityContributions>(key);
+      if (hit != null) return hit;
+    } catch (err) {
+      this.logger.warn(
+        `Cache get failed (sustainability): ${(err as Error).message}`,
+      );
+    }
+
+    const value = await this.loadSustainabilityContributions(
+      vendorId,
+      scopedUrn,
+    );
+
+    try {
+      await this.redis.set(key, value, CACHE_TTL_SECONDS);
+    } catch (err) {
+      this.logger.warn(
+        `Cache set failed (sustainability): ${(err as Error).message}`,
+      );
+    }
+
+    return value;
+  }
+
+  private async loadSustainabilityContributions(
+    vendorId: Types.ObjectId,
+    scopedUrn: string | null,
+  ): Promise<VendorDashboardSustainabilityContributions> {
+    const now = new Date();
     const certifiedMatch: Record<string, unknown> = {
       ...vendorActiveProductMatch(vendorId),
       productStatus: PRODUCT_STATUS_CERTIFIED,

@@ -2217,6 +2217,7 @@ ${visitorDetailsBlock}
       text,
       {
         skipAdminCc: true,
+        immediate: true,
         ...(imageAttachment ? { attachments: [imageAttachment] } : {}),
       },
     );

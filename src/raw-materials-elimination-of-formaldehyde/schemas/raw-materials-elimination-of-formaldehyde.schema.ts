@@ -36,3 +36,7 @@ export class RawMaterialsEliminationOfFormaldehyde {
 
 export const RawMaterialsEliminationOfFormaldehydeSchema =
   SchemaFactory.createForClass(RawMaterialsEliminationOfFormaldehyde);
+
+// Performance: reads filter by { urnNo, vendorId } on every URN tab load.
+// See QUERY_API_OPTIMIZATION_AUDIT.md (F2).
+RawMaterialsEliminationOfFormaldehydeSchema.index({ urnNo: 1, vendorId: 1 });

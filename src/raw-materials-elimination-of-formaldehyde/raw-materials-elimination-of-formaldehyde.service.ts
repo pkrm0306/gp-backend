@@ -101,8 +101,14 @@ export class RawMaterialsEliminationOfFormaldehydeService {
     await this.deleteAllProductsForUrn(urnNo, params.vendorId);
 
     const inserted = [];
-    for (const row of meaningful) {
-      const id = await this.sequenceHelper.getRawMaterialsEliminationOfFormaldehydeId();
+    const ids = await this.sequenceHelper.reserveSequenceValuesSynced(
+      'raw_materials_elimination_of_formaldehyde_id',
+      'raw_materials_elimination_of_formaldehyde',
+      'rawMaterialsEliminationOfFormaldehydeId',
+      meaningful.length,
+    );
+    for (const [index, row] of meaningful.entries()) {
+      const id = ids[index];
       const doc = await this.model.create({
         rawMaterialsEliminationOfFormaldehydeId: id,
         urnNo,
@@ -128,10 +134,12 @@ export class RawMaterialsEliminationOfFormaldehydeService {
 
     const documents = [];
     const firstId = inserted[0]?.rawMaterialsEliminationOfFormaldehydeId;
+    const productDocumentIds =
+      await this.sequenceHelper.reserveProductDocumentIds(uploadFiles.length);
     for (let i = 0; i < uploadFiles.length; i++) {
       const file = uploadFiles[i];
       const uploaded = await this.saveFileToUrnFolder(file, urnNo);
-      const productDocumentId = await this.sequenceHelper.getProductDocumentId();
+      const productDocumentId = productDocumentIds[i];
       const d = await this.allProductDocumentModel.create({
         productDocumentId,
         vendorId: vendorObjectId,
@@ -302,11 +310,14 @@ export class RawMaterialsEliminationOfFormaldehydeService {
           existingDocumentIds: options?.existingDocumentIds,
           now,
         });
+        const productDocumentIds =
+          await this.sequenceHelper.reserveProductDocumentIds(
+            uploadFiles.length,
+          );
         for (let i = 0; i < uploadFiles.length; i++) {
           const file = uploadFiles[i];
           const uploaded = await this.saveFileToUrnFolder(file, urnNo);
-          const productDocumentId =
-            await this.sequenceHelper.getProductDocumentId();
+          const productDocumentId = productDocumentIds[i];
           const createdDoc = await this.allProductDocumentModel.create({
             productDocumentId,
             vendorId: vendorObjectId,
