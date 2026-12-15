@@ -225,10 +225,8 @@ export class VendorDashboardSustainabilityService {
     };
 
     return {
-      title: 'Sustainability Contributions',
-      subtitle: scopedUrn
-        ? `Environmental impact from certified products in ${scopedUrn}`
-        : 'Environmental impact from certified products',
+      title: 'Environment Impact',
+      subtitle: 'Environmental impact on certified products',
       unit: 'percent',
       urnNo: scopedUrn,
       totals: {
@@ -260,10 +258,8 @@ export class VendorDashboardSustainabilityService {
     urnNo: string | null,
   ): VendorDashboardSustainabilityContributions {
     return {
-      title: 'Sustainability Contributions',
-      subtitle: urnNo
-        ? `Environmental impact from certified products in ${urnNo}`
-        : 'Environmental impact from certified products',
+      title: 'Environment Impact',
+      subtitle: 'Environmental impact on certified products',
       unit: 'percent',
       urnNo,
       totals: { certifiedUrns, certifiedProducts },
