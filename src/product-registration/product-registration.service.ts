@@ -725,8 +725,8 @@ export class ProductRegistrationService implements OnModuleInit {
           .sort();
         return ids.length ? ids.join(',') : null;
       })(),
-      // v20: lean count facets and load manufacturer-page plants after pagination.
-      v: 20,
+      // v22: apply admin productStatus match before manufacturer/URN grouping.
+      v: 22,
     };
     return this.redisService.buildKey(
       'products',
@@ -824,6 +824,9 @@ export class ProductRegistrationService implements OnModuleInit {
     const numericIds = productIds
       .map((id) => Number(id))
       .filter((n) => Number.isFinite(n) && n > 0);
+    if (numericIds.length === 0) {
+      throw new NotFoundException(`No products found with URN: ${trimmedUrn}`);
+    }
     const allowed =
       await this.spocAllocationRepository.hasActiveAllocationForSpocOnProducts(
         userId,
@@ -8452,21 +8455,45 @@ export class ProductRegistrationService implements OnModuleInit {
       }
 
       // Stamp versionNo onto CURRENT docs so clients filter by tip version, not MAX of unlabeled rows.
-      for (const product of results) {
-        for (const [key, value] of Object.entries(product)) {
-          if (
-            !Array.isArray(value) ||
-            (!key.endsWith('_documents') &&
-              key !== 'all_urn_product_documents' &&
-              key !== 'raw_materials_documents_bucket')
-          ) {
-            continue;
+      // Batch: collect all productDocumentIds across all doc arrays and fetch version metadata once.
+      {
+        const allPids: number[] = [];
+        for (const product of results) {
+          for (const [key, value] of Object.entries(product)) {
+            if (
+              !Array.isArray(value) ||
+              (!key.endsWith('_documents') &&
+                key !== 'all_urn_product_documents' &&
+                key !== 'raw_materials_documents_bucket')
+            ) {
+              continue;
+            }
+            for (const doc of value as Array<Record<string, unknown>>) {
+              const pid = Number((doc as any).productDocumentId ?? (doc as any).product_document_id ?? 0);
+              if (Number.isFinite(pid) && pid > 0) allPids.push(pid);
+            }
           }
-          product[key] =
-            await this.documentVersioningService.stampProductDocumentVersionNos(
-              urnNo,
-              value as Array<Record<string, unknown>>,
-            );
+        }
+        const versionMetaByPid = allPids.length
+          ? await this.documentVersioningService.getProductDocumentVersionMetaMap(urnNo, allPids)
+          : new Map();
+        if (versionMetaByPid.size > 0) {
+          for (const product of results) {
+            for (const [key, value] of Object.entries(product)) {
+              if (
+                !Array.isArray(value) ||
+                (!key.endsWith('_documents') &&
+                  key !== 'all_urn_product_documents' &&
+                  key !== 'raw_materials_documents_bucket')
+              ) {
+                continue;
+              }
+              product[key] = this.documentVersioningService.stampProductDocumentVersionNosWithMap(
+                value as Array<Record<string, unknown>>,
+                versionMetaByPid as any,
+              );
+            }
+          }
         }
       }
 
@@ -10049,6 +10076,12 @@ export class ProductRegistrationService implements OnModuleInit {
     if (Object.keys(nativeMatch).length > 0) {
       basePipeline.push({ $match: nativeMatch });
     }
+    // Status filters only reference product fields. Apply them before joins so
+    // admin tabs, pagination totals, statusCounts, and export stay scoped to
+    // the requested productStatus values (and public website visibility).
+    if (statusMatch) {
+      basePipeline.push({ $match: statusMatch });
+    }
 
     const sectorFilterIds = this.resolveAdminListSectorIds(dto);
 
@@ -10222,9 +10255,6 @@ export class ProductRegistrationService implements OnModuleInit {
     }
 
     const rowBase: any[] = [...basePipeline];
-    if (options?.usePublicWebsiteProductVisibility && statusMatch) {
-      rowBase.push({ $match: statusMatch });
-    }
 
     return {
       page,

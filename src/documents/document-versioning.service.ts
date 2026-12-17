@@ -326,6 +326,92 @@ export class DocumentVersioningService implements OnModuleInit {
    * Used so CURRENT UI can keep only the latest active version group without
    * mutating History rows.
    */
+  async getProductDocumentVersionMetaMap(
+    urnNo: string,
+    productDocumentIds: number[],
+  ): Promise<Map<number, {
+    versionNo: number;
+    processType?: string;
+    renewalCycleId?: unknown;
+    renewalCycleNo?: number | null;
+    isLatest?: boolean;
+  }>> {
+    const pids = [...new Set(productDocumentIds.filter((n) => Number.isFinite(n) && n > 0))];
+    const byPid = new Map<number, {
+      versionNo: number;
+      processType?: string;
+      renewalCycleId?: unknown;
+      renewalCycleNo?: number | null;
+      isLatest?: boolean;
+    }>();
+    if (!pids.length) return byPid;
+
+    const versions = await this.docVersionModel
+      .find({
+        urnNo: urnNo.trim(),
+        productDocumentId: { $in: pids },
+        action: { $ne: 'deleted' },
+      })
+      .select('productDocumentId versionNo processType renewalCycleId renewalCycleNo isLatest')
+      .lean()
+      .exec();
+
+    for (const version of versions as Array<Record<string, unknown>>) {
+      const pid = Number(version.productDocumentId);
+      if (!Number.isFinite(pid) || pid <= 0) continue;
+      const versionNo = Number(version.versionNo);
+      if (!Number.isFinite(versionNo) || versionNo <= 0) continue;
+      const prev = byPid.get(pid);
+      if (!prev || versionNo > prev.versionNo) {
+        byPid.set(pid, {
+          versionNo,
+          processType: typeof version.processType === 'string' ? version.processType : undefined,
+          renewalCycleId: version.renewalCycleId,
+          renewalCycleNo:
+            version.renewalCycleNo != null && Number.isFinite(Number(version.renewalCycleNo))
+              ? Number(version.renewalCycleNo)
+              : null,
+          isLatest: version.isLatest === true,
+        });
+      }
+    }
+    return byPid;
+  }
+
+  stampProductDocumentVersionNosWithMap<T extends Record<string, unknown>>(
+    docs: T[],
+    byPid: Map<number, {
+      versionNo: number;
+      processType?: string;
+      renewalCycleId?: unknown;
+      renewalCycleNo?: number | null;
+      isLatest?: boolean;
+    }>,
+  ): T[] {
+    if (!Array.isArray(docs) || docs.length === 0 || !byPid.size) {
+      return docs;
+    }
+    return docs.map((doc) => {
+      const pid = Number((doc as any).productDocumentId ?? (doc as any).product_document_id ?? 0);
+      const meta = byPid.get(pid);
+      if (!meta) return doc;
+      return {
+        ...doc,
+        versionNo: meta.versionNo,
+        version_no: meta.versionNo,
+        isLatest: meta.isLatest === true,
+        is_latest: meta.isLatest === true,
+        ...(meta.processType ? { processType: meta.processType, process_type: meta.processType } : {}),
+        ...(meta.renewalCycleId != null
+          ? { renewalCycleId: meta.renewalCycleId, renewal_cycle_id: meta.renewalCycleId }
+          : {}),
+        ...(meta.renewalCycleNo != null
+          ? { renewalCycleNo: meta.renewalCycleNo, renewal_cycle_no: meta.renewalCycleNo }
+          : {}),
+      } as T;
+    });
+  }
+
   async stampProductDocumentVersionNos<T extends Record<string, unknown>>(
     urnNo: string,
     docs: T[],
@@ -337,7 +423,7 @@ export class DocumentVersioningService implements OnModuleInit {
       ...new Set(
         docs
           .map((doc) =>
-            Number(doc.productDocumentId ?? doc.product_document_id ?? 0),
+            Number((doc as any).productDocumentId ?? (doc as any).product_document_id ?? 0),
           )
           .filter((n) => Number.isFinite(n) && n > 0),
       ),
@@ -345,79 +431,8 @@ export class DocumentVersioningService implements OnModuleInit {
     if (!pids.length) {
       return docs;
     }
-
-    const versions = await this.docVersionModel
-      .find({
-        urnNo: urnNo.trim(),
-        productDocumentId: { $in: pids },
-        action: { $ne: 'deleted' },
-      })
-      .select(
-        'productDocumentId versionNo processType renewalCycleId renewalCycleNo isLatest',
-      )
-      .lean()
-      .exec();
-
-    type VersionMeta = {
-      versionNo: number;
-      processType?: string;
-      renewalCycleId?: unknown;
-      renewalCycleNo?: number | null;
-      isLatest?: boolean;
-    };
-    const byPid = new Map<number, VersionMeta>();
-    for (const version of versions) {
-      const pid = Number(version.productDocumentId);
-      if (!Number.isFinite(pid) || pid <= 0) continue;
-      const versionNo = Number(version.versionNo);
-      if (!Number.isFinite(versionNo) || versionNo <= 0) continue;
-      const prev = byPid.get(pid);
-      if (!prev || versionNo > prev.versionNo) {
-        byPid.set(pid, {
-          versionNo,
-          processType:
-            typeof version.processType === 'string'
-              ? version.processType
-              : undefined,
-          renewalCycleId: version.renewalCycleId,
-          renewalCycleNo:
-            version.renewalCycleNo != null &&
-            Number.isFinite(Number(version.renewalCycleNo))
-              ? Number(version.renewalCycleNo)
-              : null,
-          isLatest: version.isLatest === true,
-        });
-      }
-    }
-
-    if (!byPid.size) {
-      return docs;
-    }
-
-    return docs.map((doc) => {
-      const pid = Number(doc.productDocumentId ?? doc.product_document_id ?? 0);
-      const meta = byPid.get(pid);
-      if (!meta) return doc;
-      return {
-        ...doc,
-        versionNo: meta.versionNo,
-        version_no: meta.versionNo,
-        isLatest: meta.isLatest === true,
-        is_latest: meta.isLatest === true,
-        ...(meta.processType
-          ? { processType: meta.processType, process_type: meta.processType }
-          : {}),
-        ...(meta.renewalCycleId != null
-          ? {
-              renewalCycleId: meta.renewalCycleId,
-              renewal_cycle_id: meta.renewalCycleId,
-            }
-          : {}),
-        ...(meta.renewalCycleNo != null
-          ? { renewalCycleNo: meta.renewalCycleNo, renewal_cycle_no: meta.renewalCycleNo }
-          : {}),
-      };
-    });
+    const byPid = await this.getProductDocumentVersionMetaMap(urnNo, pids);
+    return this.stampProductDocumentVersionNosWithMap(docs, byPid);
   }
 
   /**

@@ -315,8 +315,8 @@ export class WebsiteService {
         normalizedCategoryImage ??
         categoryOnly,
     });
-    const metaImageSource =
-      seo.meta_image ?? cardImage ?? productOnly ?? categoryOnly;
+    const metaImageSource
+      = seo.meta_image ?? cardImage ?? productOnly ?? categoryOnly;
     const meta_image = metaImageSource
       ? this.normalizeWebsiteImageUrl(
           this.pickImagePath(metaImageSource),
@@ -1210,7 +1210,7 @@ export class WebsiteService {
   }
 
   async getPublicWebsiteStats() {
-    const cacheKey = this.redisService.buildKey('website', 'public', 'stats', 'v7');
+    const cacheKey = this.redisService.buildKey('website', 'public', 'stats', 'v8');
     try {
       const cached = await this.redisService.get<{
         message: string;
@@ -1241,7 +1241,7 @@ export class WebsiteService {
       categoryId: { $exists: true, $ne: null },
     });
 
-    const [facetResult, productCategories, ecolabelledProducts] =
+    const [facetResult, ecolabelledProducts, productCategories] =
       await Promise.all([
         this.productModel
           .aggregate<{
@@ -1278,7 +1278,6 @@ export class WebsiteService {
             },
           ])
           .exec(),
-        this.categoryModel.countDocuments({}).exec(),
         this.productModel
           .aggregate<{ count: number }>([
             { $match: matchWebsitePublicCertifiedProducts() },
@@ -1297,6 +1296,18 @@ export class WebsiteService {
           ])
           .exec()
           .then((rows) => rows[0]?.count ?? 0),
+        this.productModel
+          .distinct('categoryId', matchWebsitePublicCertifiedProducts())
+          .exec()
+          .then(async (categoryIds) => {
+            if (!categoryIds.length) return 0;
+            return this.categoryModel
+              .countDocuments({
+                _id: { $in: categoryIds },
+                category_status: 1,
+              })
+              .exec();
+          }),
       ]);
 
     const facet = facetResult[0] ?? {

@@ -931,6 +931,17 @@ export class AdminService {
     }
   }
 
+  /** Public banners are cached per origin; clear every origin variant after a write. */
+  private invalidateWebsiteBannersCache(): void {
+    this.redisService
+      .deleteByPattern(this.redisService.buildKey('website', 'public', 'banners', '*'))
+      .catch((err) => {
+        this.logger.warn(
+          `Website banners cache invalidation failed: ${(err as Error)?.message || 'unknown'}`,
+        );
+      });
+  }
+
   private mapTeamMemberShowOnWebsite(value: unknown): boolean {
     if (value === false || value === 0) return false;
     if (typeof value === 'string') {
@@ -2816,6 +2827,7 @@ export class AdminService {
       deletedAt: null,
     });
     const saved = await created.save();
+    this.invalidateWebsiteBannersCache();
     const o = saved.toObject();
     const st = o.status ?? 1;
     return {
@@ -3017,6 +3029,8 @@ export class AdminService {
       throw new NotFoundException('Banner not found');
     }
 
+    this.invalidateWebsiteBannersCache();
+
     const st = updated.status ?? 1;
     return {
       id: String(updated._id),
@@ -3064,6 +3078,8 @@ export class AdminService {
     if (res.matchedCount === 0) {
       throw new NotFoundException('Banner not found');
     }
+
+    this.invalidateWebsiteBannersCache();
 
     return { id: bannerId };
   }
@@ -3133,6 +3149,8 @@ export class AdminService {
     if (!updated) {
       throw new NotFoundException('Banner not found');
     }
+
+    this.invalidateWebsiteBannersCache();
 
     return {
       id: String(updated._id),

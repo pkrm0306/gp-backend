@@ -231,7 +231,11 @@ export class AdminProductsController {
       urn.trim(),
       scope,
     );
-    const data = await this.productRegistrationService.getProductDetailsByUrn(urn.trim());
+    const trimmedUrn = urn.trim();
+    const [data, quickView] = await Promise.all([
+      this.productRegistrationService.getProductDetailsByUrn(trimmedUrn),
+      this.activityLogService.getQuickViewActivityForUrn(trimmedUrn),
+    ]);
     const siteVisits =
       (data[0] as { siteVisits?: unknown[] } | undefined)?.siteVisits ?? [];
     const first = (data[0] ?? {}) as Record<string, any>;
@@ -253,16 +257,14 @@ export class AdminProductsController {
       first?.manufacturer?.vendorId ??
       null;
     const manufacturerId = first?.manufacturerId ?? first?.manufacturer?._id ?? null;
-    const trimmedUrn = String(first?.urnNo ?? urn).trim();
-    const quickView =
-      await this.activityLogService.getQuickViewActivityForUrn(trimmedUrn);
+    const resolvedTrimmedUrn = String(first?.urnNo ?? urn).trim();
     return {
       success: true,
       message: 'Product details fetched successfully',
       data,
       product_details_list: productDetailsList,
       urnContext: {
-        urnNo: trimmedUrn,
+        urnNo: resolvedTrimmedUrn,
         urnStatus: first?.urnStatus ?? null,
         product_renew_status: first?.productRenewStatus ?? null,
         productRenewStatus: first?.productRenewStatus ?? null,

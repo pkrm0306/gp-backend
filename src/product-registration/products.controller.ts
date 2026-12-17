@@ -472,30 +472,30 @@ export class ProductsController {
 
       let resolvedData = data as Array<Record<string, unknown>>;
       let renewProcessDocuments: Record<string, unknown> | null = null;
-      try {
-        const renewPerformance =
-          await this.processRenewProductPerformanceService.loadRenewProductPerformanceReadPayload(
-            trimmedUrn,
+      const [renewPerformanceResult, renewProcessDocsResult] = await Promise.allSettled([
+        this.processRenewProductPerformanceService.loadRenewProductPerformanceReadPayload(trimmedUrn),
+        this.renewDetailsService.loadRenewProcessDocumentsReadPayload(trimmedUrn),
+      ]);
+      if (renewPerformanceResult.status === 'fulfilled') {
+        try {
+          resolvedData = mergeRenewProductPerformanceDocumentsOntoDetailRows(
+            resolvedData,
+            renewPerformanceResult.value as Record<string, unknown>,
           );
-        resolvedData = mergeRenewProductPerformanceDocumentsOntoDetailRows(
-          resolvedData,
-          renewPerformance as Record<string, unknown>,
-        );
-      } catch {
-        /* renew performance merge is best-effort for certified vendor browse */
+        } catch {
+          /* renew performance merge is best-effort for certified vendor browse */
+        }
       }
-
-      try {
-        renewProcessDocuments =
-          await this.renewDetailsService.loadRenewProcessDocumentsReadPayload(
-            trimmedUrn,
+      if (renewProcessDocsResult.status === 'fulfilled') {
+        renewProcessDocuments = renewProcessDocsResult.value as Record<string, unknown>;
+        try {
+          resolvedData = mergeAllRenewProcessDocumentsOntoDetailRows(
+            resolvedData,
+            renewProcessDocuments,
           );
-        resolvedData = mergeAllRenewProcessDocumentsOntoDetailRows(
-          resolvedData,
-          renewProcessDocuments,
-        );
-      } catch {
-        /* renew process document merge is best-effort for certified vendor browse */
+        } catch {
+          /* renew process document merge is best-effort for certified vendor browse */
+        }
       }
 
       resolvedData = finalizeUrnProcessDocumentFieldsOnDetailRows(
