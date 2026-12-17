@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
   BadRequestException,
+  UnauthorizedException,
   UploadedFile,
   UseInterceptors,
   StreamableFile,
@@ -464,6 +465,16 @@ export class ProductsController {
       }
 
       const trimmedUrn = urnNo.trim();
+      const manufacturerId = String(user?.manufacturerId ?? '').trim();
+      if (!manufacturerId) {
+        throw new UnauthorizedException(
+          'Manufacturer ID is required. User must be associated with a manufacturer.',
+        );
+      }
+      await this.productRegistrationService.assertVendorCanAccessUrn(
+        trimmedUrn,
+        manufacturerId,
+      );
 
       const data = await this.productRegistrationService.getProductDetailsByUrn(
         trimmedUrn,

@@ -158,17 +158,51 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return `${this.prefix}${safe.join(':')}`;
   }
 
+  private async withRedisTimeout<T>(
+    operation: Promise<T>,
+    label: string,
+  ): Promise<T> {
+    const timeoutMs = Math.max(
+      100,
+      parseInt(
+        this.configService.get<string>('REDIS_COMMAND_TIMEOUT_MS') || '2000',
+        10,
+      ) || 2000,
+    );
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        operation,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async get<T = string>(key: string): Promise<T | null> {
     if (this.useInMemoryFallback) {
       return this.getFromMemory<T>(key);
     }
 
-    const raw = await this.client!.get(key);
-    if (raw === null) return null;
     try {
-      return JSON.parse(raw) as T;
-    } catch {
-      return raw as unknown as T;
+      const raw = await this.withRedisTimeout(this.client!.get(key), 'Redis GET');
+      if (raw === null) return null;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return raw as unknown as T;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Redis GET failed; continuing without cache: ${(error as Error)?.message || 'unknown error'}`,
+      );
+      return null;
     }
   }
 
@@ -185,10 +219,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       return 'OK';
     }
 
-    if (ttlSeconds && ttlSeconds > 0) {
-      return this.client!.set(key, serialized, 'EX', ttlSeconds);
+    try {
+      if (ttlSeconds && ttlSeconds > 0) {
+        return await this.withRedisTimeout(
+          this.client!.set(key, serialized, 'EX', ttlSeconds),
+          'Redis SET',
+        );
+      }
+      return await this.withRedisTimeout(
+        this.client!.set(key, serialized),
+        'Redis SET',
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Redis SET failed; continuing without cache write: ${(error as Error)?.message || 'unknown error'}`,
+      );
+      return null;
     }
-    return this.client!.set(key, serialized);
   }
 
   async del(key: string): Promise<number> {

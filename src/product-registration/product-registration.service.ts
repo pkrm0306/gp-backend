@@ -632,7 +632,7 @@ export class ProductRegistrationService implements OnModuleInit {
         .trim()
         .toLowerCase(),
       sort: listProductsDto.sort === 'asc' ? 'asc' : 'desc',
-      v: 7,
+      v: 8,
     };
     return this.redisService.buildKey(
       'products',
@@ -725,8 +725,8 @@ export class ProductRegistrationService implements OnModuleInit {
           .sort();
         return ids.length ? ids.join(',') : null;
       })(),
-      // v22: apply admin productStatus match before manufacturer/URN grouping.
-      v: 22,
+      // v24: load manufacturer-page EOIs only after pagination.
+      v: 24,
     };
     return this.redisService.buildKey(
       'products',
@@ -836,6 +836,26 @@ export class ProductRegistrationService implements OnModuleInit {
       throw new NotFoundException(
         `No products found with URN: ${trimmedUrn}`,
       );
+    }
+  }
+
+  /**
+   * Vendor URN details are limited to the authenticated manufacturer/vendor org.
+   */
+  async assertVendorCanAccessUrn(
+    urnNo: string,
+    manufacturerId: string,
+  ): Promise<void> {
+    const trimmedUrn = String(urnNo ?? '').trim();
+    const orgId = String(manufacturerId ?? '').trim();
+    if (!trimmedUrn || !orgId) {
+      throw new NotFoundException(`No products found with URN: ${urnNo}`);
+    }
+    const owned = await this.productModel
+      .exists(this.vendorUrnProductMatch(orgId, trimmedUrn))
+      .exec();
+    if (!owned) {
+      throw new NotFoundException(`No products found with URN: ${trimmedUrn}`);
     }
   }
 
@@ -1801,9 +1821,12 @@ export class ProductRegistrationService implements OnModuleInit {
     }
 
     const trimmedUrn = urnNo.trim();
-    const urnPlants = trimmedUrn
-      ? await this.listProductPlantsWithGeoForUrn(trimmedUrn)
-      : [];
+    const rowsAlreadyHavePlants = rows.every((row) => Array.isArray(row.plants));
+    // URN details aggregation already joins plants; skip a second plant reload.
+    const urnPlants =
+      trimmedUrn && !rowsAlreadyHavePlants
+        ? await this.listProductPlantsWithGeoForUrn(trimmedUrn)
+        : [];
 
     let sharedManufacturer: Record<string, unknown> | null = null;
     for (const row of rows) {
@@ -6724,22 +6747,26 @@ export class ProductRegistrationService implements OnModuleInit {
         basePipeline.push({ $match: statusMatch });
       }
 
-      basePipeline.push(
-        {
-          $lookup: {
-            from: 'categories',
-            localField: 'categoryId',
-            foreignField: '_id',
-            as: 'category',
+      // Category names are needed only when search matches category text.
+      // Page EOI rows still join categories after URN pagination.
+      if (search && search.trim() !== '') {
+        basePipeline.push(
+          {
+            $lookup: {
+              from: 'categories',
+              localField: 'categoryId',
+              foreignField: '_id',
+              as: 'category',
+            },
           },
-        },
-        {
-          $unwind: {
-            path: '$category',
-            preserveNullAndEmptyArrays: true,
+          {
+            $unwind: {
+              path: '$category',
+              preserveNullAndEmptyArrays: true,
+            },
           },
-        },
-      );
+        );
+      }
 
       if (search && search.trim() !== '') {
         const searchRegex = new RegExp(
@@ -9452,23 +9479,20 @@ export class ProductRegistrationService implements OnModuleInit {
         };
       });
 
-      const siteVisits = await this.urnSiteVisitsService.findAllByUrnForEmbed(
-        trimmedUrnNo,
-      );
-
-      const productDetailsList = await this.buildUrnProductDetailsList(
-        urnProductSummaries as Array<Record<string, unknown>>,
-        {
-          urnStatuses,
-          anyCertifiedOnUrn: anyCertifiedOnUrn,
-        },
-      );
-
-      const rowsWithPlants =
-        await this.enrichUrnDetailRowsWithManufacturerAndPlants(
+      const [siteVisits, productDetailsList, rowsWithPlants] = await Promise.all([
+        this.urnSiteVisitsService.findAllByUrnForEmbed(trimmedUrnNo),
+        this.buildUrnProductDetailsList(
+          urnProductSummaries as Array<Record<string, unknown>>,
+          {
+            urnStatuses,
+            anyCertifiedOnUrn: anyCertifiedOnUrn,
+          },
+        ),
+        this.enrichUrnDetailRowsWithManufacturerAndPlants(
           trimmedUrnNo,
           formattedResults,
-        );
+        ),
+      ]);
 
       return enrichUrnDetailRowsWithSharedProcessData(
         rowsWithPlants.map((row) => ({
@@ -9808,6 +9832,129 @@ export class ProductRegistrationService implements OnModuleInit {
     ];
   }
 
+  /**
+   * After manufacturer pagination, load manufacturer contact fields and EOI rows
+   * only for the current page. Grouping itself stays lean so cold lists do not
+   * hydrate every matching product before skip/limit.
+   */
+  private buildAdminManufacturerPageEoiStages(eoiRowBase: any[]): any[] {
+    return [
+      {
+        $lookup: {
+          from: 'manufacturers',
+          localField: 'manufacturer_id',
+          foreignField: '_id',
+          as: '_pageManufacturer',
+        },
+      },
+      {
+        $unwind: {
+          path: '$_pageManufacturer',
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      {
+        $set: {
+          manufacturerName: {
+            $ifNull: [
+              '$_pageManufacturer.manufacturerName',
+              { $ifNull: ['$manufacturerName', ''] },
+            ],
+          },
+          vendor_email: {
+            $ifNull: ['$_pageManufacturer.vendor_email', ''],
+          },
+          vendor_phone: {
+            $ifNull: ['$_pageManufacturer.vendor_phone', ''],
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: 'products',
+          let: {
+            mid: '$manufacturer_id',
+            urnNos: {
+              $map: {
+                input: { $ifNull: ['$urns', []] },
+                as: 'urn',
+                in: '$$urn.urnNo',
+              },
+            },
+          },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $eq: ['$manufacturerId', '$$mid'] },
+                    { $in: ['$urnNo', '$$urnNos'] },
+                  ],
+                },
+              },
+            },
+            ...eoiRowBase,
+            {
+              $project: {
+                _id: 1,
+                productId: 1,
+                eoiNo: 1,
+                urnNo: 1,
+                productName: 1,
+                productDetails: 1,
+                productStatus: 1,
+                urnStatus: 1,
+                validtillDate: 1,
+                categoryId: 1,
+                productImage: 1,
+                createdDate: 1,
+                categoryName: {
+                  $ifNull: ['$category.categoryName', '$category.category_name'],
+                },
+                sector: '$category.sector',
+                sectorName: '$_adminSectorDoc.name',
+                manufacturerName: '$manufacturer.manufacturerName',
+                plants: 1,
+              },
+            },
+            { $sort: { createdDate: -1 } },
+          ],
+          as: '_pageEois',
+        },
+      },
+      {
+        $set: {
+          urns: {
+            $map: {
+              input: { $ifNull: ['$urns', []] },
+              as: 'urn',
+              in: {
+                $mergeObjects: [
+                  '$$urn',
+                  {
+                    eoiDocs: {
+                      $filter: {
+                        input: { $ifNull: ['$_pageEois', []] },
+                        as: 'eoi',
+                        cond: { $eq: ['$$eoi.urnNo', '$$urn.urnNo'] },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        $project: {
+          _pageManufacturer: 0,
+          _pageEois: 0,
+        },
+      },
+    ];
+  }
+
   private buildAdminManufacturerPagePlantStages(): any[] {
     return [
       {
@@ -10085,31 +10232,6 @@ export class ProductRegistrationService implements OnModuleInit {
 
     const sectorFilterIds = this.resolveAdminListSectorIds(dto);
 
-    basePipeline.push(
-      {
-        $lookup: {
-          from: 'manufacturers',
-          localField: 'manufacturerId',
-          foreignField: '_id',
-          as: 'manufacturer',
-        },
-      },
-      {
-        $unwind: {
-          path: '$manufacturer',
-          preserveNullAndEmptyArrays: true,
-        },
-      },
-    );
-    if (options?.requirePublicWebsiteManufacturerVisibility) {
-      basePipeline.push({
-        $match: matchPublicWebsiteManufacturerVisibility(),
-      });
-      basePipeline.push({
-        $match: matchManufacturerEcolabelProductsVisible(),
-      });
-    }
-
     const includeResponseLookups = options?.includeResponseLookups !== false;
     const manufacturerNames = this.resolveAdminListManufacturerNames(dto);
     const hasSearch = Boolean(dto.search && dto.search.trim() !== '');
@@ -10142,6 +10264,9 @@ export class ProductRegistrationService implements OnModuleInit {
       if (options?.requirePublicWebsiteManufacturerVisibility) {
         basePipeline.push({
           $match: matchPublicWebsiteManufacturerVisibility(),
+        });
+        basePipeline.push({
+          $match: matchManufacturerEcolabelProductsVisible(),
         });
       }
     }
@@ -10335,6 +10460,8 @@ export class ProductRegistrationService implements OnModuleInit {
       };
     }
 
+    const groupingNeedsManufacturerName =
+      (dto.sortBy ?? 'createdDate') === 'manufacturerName';
     const {
       skip,
       sortOrder,
@@ -10343,10 +10470,23 @@ export class ProductRegistrationService implements OnModuleInit {
       manufacturerSortField,
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
-      includePlantsLookup: true,
+      // Plants and presentation joins run only for the paginated manufacturer page.
+      includePlantsLookup: false,
+      includeResponseLookups: groupingNeedsManufacturerName,
       requirePublicWebsiteManufacturerVisibility:
         options?.requirePublicWebsiteManufacturerVisibility,
     });
+    const { rowBase: eoiRowBase } = this.buildAdminListRowBase(
+      dto,
+      locationProductIds,
+      {
+        scopedProductIds,
+        includePlantsLookup: false,
+        includeResponseLookups: true,
+        requirePublicWebsiteManufacturerVisibility:
+          options?.requirePublicWebsiteManufacturerVisibility,
+      },
+    );
     // Count facets only need product fields; skip presentation and plant/geo joins.
     const { rowBase: leanRowBase } = this.buildAdminListRowBase(
       dto,
@@ -10354,6 +10494,7 @@ export class ProductRegistrationService implements OnModuleInit {
       {
         scopedProductIds,
         includePlantsLookup: false,
+        includeResponseLookups: false,
         requirePublicWebsiteManufacturerVisibility:
           options?.requirePublicWebsiteManufacturerVisibility,
       },
@@ -10367,20 +10508,6 @@ export class ProductRegistrationService implements OnModuleInit {
           urnNo: 1,
           createdDate: 1,
           productStatus: 1,
-          urnStatus: 1,
-          _id: 1,
-          productId: 1,
-          eoiNo: 1,
-          productName: 1,
-          productDetails: 1,
-          validtillDate: 1,
-          categoryId: 1,
-          productImage: 1,
-          categoryName: {
-            $ifNull: ['$category.categoryName', '$category.category_name'],
-          },
-          sector: '$category.sector',
-          sectorName: '$_adminSectorDoc.name',
           manufacturerName: '$manufacturer.manufacturerName',
           vendor_email: {
             $ifNull: ['$manufacturer.vendor_email', ''],
@@ -10388,7 +10515,6 @@ export class ProductRegistrationService implements OnModuleInit {
           vendor_phone: {
             $ifNull: ['$manufacturer.vendor_phone', ''],
           },
-          plants: 1,
         },
       },
       {
@@ -10402,27 +10528,6 @@ export class ProductRegistrationService implements OnModuleInit {
           createdDate: { $min: '$createdDate' },
           totalEoi: { $sum: 1 },
           statusCodes: { $addToSet: '$productStatus' },
-          eoiDocs: {
-            $push: {
-              _id: '$_id',
-              productId: '$productId',
-              eoiNo: '$eoiNo',
-              urnNo: '$urnNo',
-              productName: '$productName',
-              productDetails: '$productDetails',
-              productStatus: '$productStatus',
-              urnStatus: '$urnStatus',
-              validtillDate: '$validtillDate',
-              categoryId: '$categoryId',
-              productImage: '$productImage',
-              createdDate: '$createdDate',
-              categoryName: '$categoryName',
-              sector: '$sector',
-              sectorName: '$sectorName',
-              manufacturerName: '$manufacturerName',
-              plants: '$plants',
-            },
-          },
         },
       },
       {
@@ -10441,7 +10546,6 @@ export class ProductRegistrationService implements OnModuleInit {
               createdDate: '$createdDate',
               totalEoi: '$totalEoi',
               statusCodes: '$statusCodes',
-              eoiDocs: '$eoiDocs',
             },
           },
         },
@@ -10477,6 +10581,7 @@ export class ProductRegistrationService implements OnModuleInit {
               ...manufacturerGroupPipeline,
               { $skip: skip },
               { $limit: limit },
+              ...this.buildAdminManufacturerPageEoiStages(eoiRowBase),
               ...this.buildAdminManufacturerPagePlantStages(),
               {
                 $project: {
@@ -10635,6 +10740,7 @@ export class ProductRegistrationService implements OnModuleInit {
     } = this.buildAdminListRowBase(dto, locationProductIds, {
       scopedProductIds,
       includePlantsLookup: false,
+      includeResponseLookups: false,
       requirePublicWebsiteManufacturerVisibility:
         options?.requirePublicWebsiteManufacturerVisibility,
     });
