@@ -18,6 +18,8 @@ import { NewsletterRecordDto } from './dto/newsletter-record.dto';
 import { ContactSubmitDto } from './dto/contact-submit.dto';
 import { EventRegistrationSubmitDto } from './dto/event-registration-submit.dto';
 import { CategoriesService } from '../categories/categories.service';
+import { SectorsService } from '../sectors/sectors.service';
+import { isTeamMemberSectorId } from '../admin/team-member-sectors.constants';
 import { ListManufacturersQueryDto } from '../manufacturers/dto/list-manufacturers-query.dto';
 import { ListCategoriesQueryDto } from '../categories/dto/list-categories-query.dto';
 import { AdminListProductsDto } from '../product-registration/dto/admin-list-products.dto';
@@ -42,7 +44,47 @@ export class WebsiteController {
     private readonly categoriesService: CategoriesService,
     private readonly summitsService: SummitsService,
     private readonly websiteAnalytics: WebsiteAnalyticsService,
+    private readonly sectorsService: SectorsService,
   ) {}
+
+  @Get('public/sectors')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Public sectors listing',
+    description:
+      'Returns active, non-deleted sectors that have at least one non-deleted registered product, with id, name, description, and icon (public image URL or null). No auth required.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Sectors retrieved successfully',
+    schema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean', example: true },
+        message: { type: 'string', example: 'Sectors retrieved successfully' },
+        data: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'integer', example: 1 },
+              name: { type: 'string', example: 'Building' },
+              description: { type: 'string', example: 'Building sector' },
+              icon: {
+                type: 'string',
+                nullable: true,
+                example: 'https://example.com/uploads/sectors/icon.png',
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  async listPublicSectors() {
+    const data = await this.sectorsService.findAllForWebsitePublic();
+    return { message: 'Sectors retrieved successfully', data };
+  }
 
   @Get('public/manufacturers')
   @HttpCode(HttpStatus.OK)
@@ -592,7 +634,26 @@ export class WebsiteController {
     if (!data.length) {
       return { message: 'No team members found', data: [] };
     }
-    return { data };
+    const legacyIds = data.flatMap((member) =>
+      (member.sectors ?? [])
+        .filter((sector) => !isTeamMemberSectorId(sector.id))
+        .map((sector) => sector.id),
+    );
+    if (!legacyIds.length) {
+      return { data };
+    }
+    const icons =
+      await this.sectorsService.getSectorIconsByNumericIds(legacyIds);
+    return {
+      data: data.map((member) => ({
+        ...member,
+        sectors: (member.sectors ?? []).map((sector) =>
+          isTeamMemberSectorId(sector.id)
+            ? sector
+            : { ...sector, icon: icons.get(sector.id) ?? null },
+        ),
+      })),
+    };
   }
 
   @Post('manufacturer/inquiry')

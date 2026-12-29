@@ -478,7 +478,7 @@ export class ProductsController {
 
       const data = await this.productRegistrationService.getProductDetailsByUrn(
         trimmedUrn,
-        { excludeExpired: true },
+        { excludeExpired: true, enrichPlantsWithGeo: true },
       );
 
       let resolvedData = data as Array<Record<string, unknown>>;

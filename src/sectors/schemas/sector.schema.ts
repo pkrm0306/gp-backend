@@ -15,6 +15,9 @@ export class Sector {
   @Prop({ type: String, default: '' })
   description: string;
 
+  @Prop({ type: String, default: null })
+  icon?: string | null;
+
   /** 1 = active, 0 = inactive */
   @Prop({ type: Number, default: 1 })
   status: number;

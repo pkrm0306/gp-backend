@@ -233,7 +233,9 @@ export class AdminProductsController {
     );
     const trimmedUrn = urn.trim();
     const [data, quickView] = await Promise.all([
-      this.productRegistrationService.getProductDetailsByUrn(trimmedUrn),
+      this.productRegistrationService.getProductDetailsByUrn(trimmedUrn, {
+        enrichPlantsWithGeo: true,
+      }),
       this.activityLogService.getQuickViewActivityForUrn(trimmedUrn),
     ]);
     const siteVisits =

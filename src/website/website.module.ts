@@ -37,6 +37,7 @@ import {
 } from '../vendor-users/schemas/vendor-user.schema';
 import { ManufacturersModule } from '../manufacturers/manufacturers.module';
 import { CategoriesModule } from '../categories/categories.module';
+import { SectorsModule } from '../sectors/sectors.module';
 import { ProductRegistrationModule } from '../product-registration/product-registration.module';
 import { AdminModule } from '../admin/admin.module';
 import { GalleryModule } from '../gallery/gallery.module';
@@ -68,6 +69,7 @@ import { RecaptchaService } from '../common/services/recaptcha.service';
     ]),
     ManufacturersModule,
     CategoriesModule,
+    SectorsModule,
     ProductRegistrationModule,
     AdminModule,
     GalleryModule,

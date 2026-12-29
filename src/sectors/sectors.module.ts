@@ -8,6 +8,10 @@ import {
   SectorIdCounterSchema,
 } from './schemas/sector-id-counter.schema';
 import { Category, CategorySchema } from '../categories/schemas/category.schema';
+import {
+  Product,
+  ProductSchema,
+} from '../product-registration/schemas/product.schema';
 
 @Module({
   imports: [
@@ -15,6 +19,7 @@ import { Category, CategorySchema } from '../categories/schemas/category.schema'
       { name: Sector.name, schema: SectorSchema },
       { name: SectorIdCounter.name, schema: SectorIdCounterSchema },
       { name: Category.name, schema: CategorySchema },
+      { name: Product.name, schema: ProductSchema },
     ]),
   ],
   controllers: [SectorsController],

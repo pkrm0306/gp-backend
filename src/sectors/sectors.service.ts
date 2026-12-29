@@ -21,9 +21,20 @@ import { UpdateSectorDto } from './dto/update-sector.dto';
 import { UpdateSectorStatusDto } from './dto/update-sector-status.dto';
 import { RedisService } from '../common/redis/redis.service';
 import {
+  deleteUploadedFile,
+  resolvePublicUploadUrl,
+  uploadFile,
+  type UploadResult,
+} from '../utils/upload-file.util';
+import {
   Category,
   CategoryDocument,
 } from '../categories/schemas/category.schema';
+import {
+  Product,
+  ProductDocument,
+} from '../product-registration/schemas/product.schema';
+import { matchActiveProducts } from '../product-registration/constants/active-product.filter';
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -36,6 +47,34 @@ function csvEscape(value: string | number | Date | null | undefined): string {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
+}
+
+function validateSectorIcon(file: Express.Multer.File): void {
+  const b = file.buffer;
+  const png =
+    !!b &&
+    b.length >= 8 &&
+    b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const jpeg =
+    !!b && b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  const webp =
+    !!b &&
+    b.length >= 12 &&
+    b.toString('ascii', 0, 4) === 'RIFF' &&
+    b.toString('ascii', 8, 12) === 'WEBP';
+  const type = file.mimetype;
+  const valid =
+    (type === 'image/png' && png) ||
+    ((type === 'image/jpeg' || type === 'image/jpg') && jpeg) ||
+    (type === 'image/webp' && webp);
+  if (!valid) {
+    throw new BadRequestException(
+      'Sector icon must be a PNG, JPG, JPEG, or WebP image',
+    );
+  }
+  if (file.size > 5 * 1024 * 1024 || b.length > 5 * 1024 * 1024) {
+    throw new BadRequestException('Sector icon must be 5 MB or smaller');
+  }
 }
 
 @Injectable()
@@ -51,6 +90,8 @@ export class SectorsService implements OnModuleInit {
     private categoryModel: Model<CategoryDocument>,
     private readonly configService: ConfigService,
     private readonly redisService: RedisService,
+    @InjectModel(Product.name)
+    private productModel: Model<ProductDocument>,
   ) {}
 
   /** Block sector delete when one or more categories still reference this sector id. */
@@ -102,7 +143,66 @@ export class SectorsService implements OnModuleInit {
       sortBy: query.sortBy ?? 'id',
       order: query.order === 'desc' ? 'desc' : 'asc',
     };
-    return this.redisService.buildKey('sectors', 'list', JSON.stringify(normalized));
+    return this.redisService.buildKey(
+      'sectors',
+      'list',
+      `v2:${JSON.stringify(normalized)}`,
+    );
+  }
+
+  private toSectorResponse<T extends { icon?: string | null }>(doc: T) {
+    const base =
+      this.configService
+        .get<string>('API_BASE_URL')
+        ?.trim()
+        .replace(/\/$/, '') ||
+      `http://localhost:${this.configService.get<string>('PORT') || process.env.PORT || '3000'}`;
+    return {
+      ...doc,
+      icon: resolvePublicUploadUrl(doc.icon, base),
+    };
+  }
+
+  private async uploadSectorIcon(
+    file: Express.Multer.File,
+    name: string | undefined,
+    existing?: { id: number; name: string },
+  ): Promise<UploadResult> {
+    validateSectorIcon(file);
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) {
+        throw new BadRequestException('Sector name is required');
+      }
+      const normalize = (value: string) =>
+        String(value ?? '')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
+      const normalized = normalize(name);
+      if (!existing || normalize(existing.name) !== normalized) {
+        const rows = await this.sectorModel
+          .find({
+            ...this.notDeletedFilter(),
+            ...(existing ? { id: { $ne: existing.id } } : {}),
+          })
+          .select('name')
+          .lean()
+          .exec();
+        if (rows.some((row) => normalize(row.name) === normalized)) {
+          throw new ConflictException('Name already exists');
+        }
+      }
+    }
+    return uploadFile(file, 'sectors');
+  }
+
+  private async discardSectorIcon(uploaded?: UploadResult): Promise<void> {
+    if (!uploaded) return;
+    await deleteUploadedFile({
+      storage_type: uploaded.storage,
+      s3_key: uploaded.s3Key,
+      relativePath: uploaded.relativePath,
+    });
   }
 
   private async invalidateSectorListCache(): Promise<void> {
@@ -233,7 +333,7 @@ export class SectorsService implements OnModuleInit {
 
     const response = {
       message: 'Sectors retrieved successfully',
-      data,
+      data: data.map((doc) => this.toSectorResponse(doc)),
       total,
       page,
       limit,
@@ -256,7 +356,54 @@ export class SectorsService implements OnModuleInit {
     if (!doc) {
       throw new NotFoundException('Sector not found');
     }
-    return doc;
+    return this.toSectorResponse(doc);
+  }
+
+  async findAllForWebsitePublic() {
+    const categoryIds = await this.productModel
+      .distinct('categoryId', matchActiveProducts())
+      .exec();
+    if (!categoryIds.length) {
+      return [];
+    }
+    const sectorIds = await this.categoryModel
+      .distinct('sector', { _id: { $in: categoryIds.filter(Boolean) } })
+      .exec();
+    if (!sectorIds.length) {
+      return [];
+    }
+    const rows = await this.sectorModel
+      .find({
+        id: { $in: sectorIds },
+        status: 1,
+        ...this.notDeletedFilter(),
+      })
+      .select('id name description icon')
+      .sort({ id: 1 })
+      .lean()
+      .exec();
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description ?? '',
+      icon: this.toSectorResponse(row).icon,
+    }));
+  }
+
+  async getSectorIconsByNumericIds(
+    sectorIds: number[],
+  ): Promise<Map<number, string | null>> {
+    const rows = await this.sectorModel
+      .find({
+        id: { $in: [...new Set(sectorIds)] },
+        ...this.notDeletedFilter(),
+      })
+      .select('id icon')
+      .lean()
+      .exec();
+    return new Map(
+      rows.map((row) => [row.id, this.toSectorResponse(row).icon]),
+    );
   }
 
   /** Ensures sector `id` exists and is not soft-deleted (for standards / validation). */
@@ -300,31 +447,46 @@ export class SectorsService implements OnModuleInit {
     return new Map(rows.map((r) => [r.id as number, r.name as string]));
   }
 
-  async create(dto: CreateSectorDto) {
-    const now = new Date();
-    const sectorId = await this.nextSectorId();
-    const doc = await this.sectorModel.create({
-      id: sectorId,
-      name: dto.name.trim(),
-      description: dto.description?.trim() ?? '',
-      status: dto.status ?? 1,
-      created_at: now,
-      updated_at: now,
-      deleted_at: null,
-    });
-    const created = doc.toObject();
+  async create(dto: CreateSectorDto, icon?: Express.Multer.File) {
+    if (!icon) {
+      throw new BadRequestException('Sector icon is required');
+    }
+    const uploaded = await this.uploadSectorIcon(icon, dto.name ?? '');
+    let created;
+    try {
+      const now = new Date();
+      const sectorId = await this.nextSectorId();
+      const doc = await this.sectorModel.create({
+        id: sectorId,
+        name: dto.name.trim(),
+        description: dto.description?.trim() ?? '',
+        icon: uploaded.fileUrl,
+        status: dto.status ?? 1,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+      });
+      created = doc.toObject();
+    } catch (error) {
+      await this.discardSectorIcon(uploaded);
+      throw error;
+    }
     await this.invalidateSectorListCache();
-    return created;
+    return this.toSectorResponse(created);
   }
 
-  async update(id: number, dto: UpdateSectorDto) {
+  async update(id: number, dto: UpdateSectorDto, icon?: Express.Multer.File) {
+    if (String(dto.remove_icon) === '1') {
+      throw new BadRequestException('Sector icon is required');
+    }
     if (
       dto.name === undefined &&
       dto.description === undefined &&
-      dto.status === undefined
+      dto.status === undefined &&
+      !icon
     ) {
       throw new BadRequestException(
-        'Provide name, description and/or status to update',
+        'Provide name, description, status and/or icon to update',
       );
     }
     const set: Record<string, unknown> = { updated_at: new Date() };
@@ -338,19 +500,43 @@ export class SectorsService implements OnModuleInit {
       set.status = dto.status;
     }
 
-    const updated = await this.sectorModel
-      .findOneAndUpdate(
-        { id, ...this.notDeletedFilter() },
-        { $set: set },
-        { new: true },
-      )
+    const existing = await this.sectorModel
+      .findOne({ id, ...this.notDeletedFilter() })
+      .select('id name icon')
       .lean()
       .exec();
-    if (!updated) {
+    if (!existing) {
       throw new NotFoundException('Sector not found');
     }
+    if (!icon && !String(existing.icon ?? '').trim()) {
+      throw new BadRequestException('Sector icon is required');
+    }
+
+    let uploaded: UploadResult | undefined;
+    if (icon) {
+      uploaded = await this.uploadSectorIcon(icon, dto.name, existing);
+      set.icon = uploaded.fileUrl;
+    }
+
+    let updated;
+    try {
+      updated = await this.sectorModel
+        .findOneAndUpdate(
+          { id, ...this.notDeletedFilter() },
+          { $set: set },
+          { new: true },
+        )
+        .lean()
+        .exec();
+      if (!updated) {
+        throw new NotFoundException('Sector not found');
+      }
+    } catch (error) {
+      await this.discardSectorIcon(uploaded);
+      throw error;
+    }
     await this.invalidateSectorListCache();
-    return updated;
+    return this.toSectorResponse(updated);
   }
 
   async updateStatus(id: number, dto: UpdateSectorStatusDto) {

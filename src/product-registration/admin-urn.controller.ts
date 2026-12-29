@@ -76,8 +76,12 @@ export class AdminUrnController {
       userId: String(user?.userId ?? user?.id ?? '').trim(),
       isAdmin: isPlatformAdminUser(user),
     });
-    const data =
-      await this.productRegistrationService.getProductDetailsByUrn(urnNo);
+    const data = await this.productRegistrationService.getProductDetailsByUrn(
+      urnNo,
+      {
+        enrichPlantsWithGeo: true,
+      },
+    );
     return { success: true, data };
   }
 
