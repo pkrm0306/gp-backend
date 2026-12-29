@@ -88,10 +88,21 @@ export function formatProductsToBeCertified(productIds: number[]): string {
 export function getProductsToBeCertifiedValidationError(
   raw?: string | null,
 ): string | null {
-  if (!String(raw ?? '').trim()) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) {
     return 'productsToBeCertified is required for certification payments';
   }
-  if (!hasProductsToBeCertified(parseProductsToBeCertified(raw))) {
+
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (Array.isArray(parsed) && parsed.length === 0) {
+      return null;
+    }
+  } catch {
+    // Continue with the shared parser for comma-separated values and errors.
+  }
+
+  if (!hasProductsToBeCertified(parseProductsToBeCertified(trimmed))) {
     return PRODUCT_IDS_REQUIRED_MESSAGE;
   }
   return null;

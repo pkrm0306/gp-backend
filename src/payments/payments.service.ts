@@ -1458,14 +1458,14 @@ export class PaymentsService {
 
         let productsToBeCertified: string | undefined;
         if (normalizedPaymentType === 'certification') {
-          if (!String(createPaymentDto.productsToBeCertified ?? '').trim()) {
-            throw new BadRequestException(
-              getProductsToBeCertifiedValidationError(''),
-            );
+          const productsToBeCertifiedRaw =
+            createPaymentDto.productsToBeCertified;
+          if (productsToBeCertifiedRaw?.trim()) {
+            productsToBeCertified =
+              this.normalizeCertificationProductsField(
+                productsToBeCertifiedRaw,
+              );
           }
-          productsToBeCertified = this.normalizeCertificationProductsField(
-            createPaymentDto.productsToBeCertified!,
-          );
         } else if (createPaymentDto.productsToBeCertified !== undefined) {
           productsToBeCertified = createPaymentDto.productsToBeCertified;
         }
@@ -1484,11 +1484,6 @@ export class PaymentsService {
         if (normalizedPaymentType === 'certification') {
           const parsed = parseProductsToBeCertified(productsToBeCertified);
           selectedProductIds = [...new Set(parsed.productIds)];
-          if (selectedProductIds.length === 0) {
-            throw new BadRequestException(
-              'productsToBeCertified must contain at least one numeric productId',
-            );
-          }
 
           const urnProducts = await this.productModel
             .find(
@@ -1528,14 +1523,18 @@ export class PaymentsService {
             );
           }
 
-          const unselected = urnProducts.filter((p) => {
-            const pid = Number(p.productId);
-            if (!Number.isFinite(pid)) return false;
-            return (
-              !selectedProductIds.includes(pid) &&
-              [0, 1, 2].includes(Number(p.productStatus ?? 0))
-            );
-          });
+          // An empty selection is provisional fee setup, not a rejection decision.
+          const unselected =
+            selectedProductIds.length === 0
+              ? []
+              : urnProducts.filter((p) => {
+                  const pid = Number(p.productId);
+                  if (!Number.isFinite(pid)) return false;
+                  return (
+                    !selectedProductIds.includes(pid) &&
+                    [0, 1, 2].includes(Number(p.productStatus ?? 0))
+                  );
+                });
           rejectedProductIds = unselected
             .map((p) => Number(p.productId))
             .filter((id) => Number.isFinite(id));

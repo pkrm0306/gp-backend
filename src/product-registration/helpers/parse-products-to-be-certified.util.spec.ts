@@ -51,7 +51,15 @@ describe('parseProductsToBeCertified', () => {
     );
   });
 
+  it('accepts an empty JSON array', () => {
+    expect(getProductsToBeCertifiedValidationError('[]')).toBeNull();
+  });
+
   it('normalizes storage to JSON productId array', () => {
     expect(normalizeProductsToBeCertifiedStorage('101, 102')).toBe('[101,102]');
+  });
+
+  it('allows an empty JSON array for storage', () => {
+    expect(normalizeProductsToBeCertifiedStorage(' [] ')).toBe('[]');
   });
 });

@@ -298,7 +298,7 @@ export class PaymentsController {
         productsToBeCertified: {
           type: 'string',
           description:
-            'Numeric productId values only — JSON array string, e.g. "[101,102]"',
+            'Optional JSON array string of numeric productId values, e.g. "[101,102]" or "[]"',
           example: '[101,102]',
         },
         proposal_file: {
