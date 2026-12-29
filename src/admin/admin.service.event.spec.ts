@@ -160,11 +160,17 @@ describe('AdminService Event Functionality', () => {
         _id: new Types.ObjectId(),
         eventName: 'Event A',
         eventStatus: 1,
+        sessionsOfInterestOptions: ['Opening keynote', 'Product showcase', 'Workshop'],
       }),
     );
     const id = new Types.ObjectId().toString();
     const event = await service.getEventById(id);
     expect(event.eventName).toBe('Event A');
+    expect(event.sessionsOfInterestOptions).toEqual([
+      'Opening keynote',
+      'Product showcase',
+      'Workshop',
+    ]);
   });
 
   it('throws not found when get event missing', async () => {

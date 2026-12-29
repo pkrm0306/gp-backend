@@ -50,7 +50,7 @@ export const EventProgrammeAtAGlanceItemSchema = SchemaFactory.createForClass(
 );
 
 @Schema({ _id: false })
-export class EventKeyThemeItem {
+export class EventHighlightItem {
   @Prop({ required: true, trim: true })
   heading: string;
 
@@ -58,8 +58,14 @@ export class EventKeyThemeItem {
   description: string;
 }
 
-export const EventKeyThemeItemSchema =
-  SchemaFactory.createForClass(EventKeyThemeItem);
+export const EventHighlightItemSchema =
+  SchemaFactory.createForClass(EventHighlightItem);
+
+/** @deprecated Renamed to `EventHighlightItem`. */
+export class EventKeyThemeItem extends EventHighlightItem {}
+
+/** @deprecated Renamed to `EventHighlightItemSchema`. */
+export const EventKeyThemeItemSchema = EventHighlightItemSchema;
 
 @Schema({ collection: 'events', timestamps: false })
 export class Event {
@@ -145,9 +151,9 @@ export class Event {
   @Prop({ type: [String], default: [] })
   whoShouldAttend?: string[];
 
-  /** Key themes for the public event detail page (heading + description). */
-  @Prop({ type: [EventKeyThemeItemSchema], default: [] })
-  keyThemes?: EventKeyThemeItem[];
+  /** Event highlights for the public event detail page (heading + description). */
+  @Prop({ type: [EventHighlightItemSchema], default: [] })
+  eventHighlights?: EventHighlightItem[];
 
   /**
    * "Programme at a glance" slots (time + description), optionally tagged with `day`
@@ -163,6 +169,13 @@ export class Event {
   /** Tag pills shown on the public event detail page. */
   @Prop({ type: [String], default: [] })
   tags?: string[];
+
+  /**
+   * Ordered labels for the public registration form
+   * "Sessions you are interested in" checkboxes.
+   */
+  @Prop({ type: [String], default: [] })
+  sessionsOfInterestOptions?: string[];
 
   @Prop({ required: true, type: Number, default: 1 })
   eventStatus: number; // 0=Inactive, 1=Active

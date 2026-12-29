@@ -1,5 +1,6 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { WebsiteService } from './website.service';
+import { validWebsiteConsentBlock } from './dto/website-consent-fields.fixture';
 
 describe('WebsiteService.submitEventRegistration', () => {
   const recaptchaService = {
@@ -26,6 +27,27 @@ describe('WebsiteService.submitEventRegistration', () => {
     createdAt: new Date('2026-10-26T10:00:00.000Z'),
   };
 
+  const eventModel = {
+    findOne: jest.fn().mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue(null),
+    }),
+    find: jest.fn().mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([
+        {
+          eventName: 'GreenPro Summit 2026',
+          sessionsOfInterestOptions: [],
+          format: ['inperson', 'online'],
+        },
+      ]),
+    }),
+  };
+
   let eventRegistrationModel: any;
   let service: WebsiteService;
 
@@ -39,7 +61,7 @@ describe('WebsiteService.submitEventRegistration', () => {
     service = new WebsiteService(
       {} as any,
       {} as any,
-      {} as any,
+      eventModel as any,
       eventRegistrationModel,
       counterModel as any,
       {} as any,
@@ -76,12 +98,22 @@ describe('WebsiteService.submitEventRegistration', () => {
     organisation: 'Acme',
     attendanceMode: 'in-person' as const,
     participantRole: 'Manufacturer' as const,
-    consent: true,
+    ...validWebsiteConsentBlock('event_registration'),
     sourcePath: '/event/greenpro-summit-2026',
   };
 
   it('saves registration and returns referenceCode without requiring recaptcha', async () => {
     const result = await service.submitEventRegistration(dto as any);
+    expect(eventRegistrationModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        consent: true,
+        consentAudit: expect.objectContaining({
+          consentFormType: 'event_registration',
+          consentTextVersion: '2026-01',
+          consentedAtServer: expect.any(Date),
+        }),
+      }),
+    );
     expect(result.referenceCode).toBe('GP-00042');
     expect(result.id).toBe('reg-id-1');
     expect(recaptchaService.assertRecaptchaToken).not.toHaveBeenCalled();
@@ -104,6 +136,49 @@ describe('WebsiteService.submitEventRegistration', () => {
     expect(recaptchaService.assertRecaptchaToken).toHaveBeenCalledWith(
       '03AFcWeA...',
     );
+  });
+
+  it('rejects attendanceMode not offered for the event format', async () => {
+    eventModel.find.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([
+        {
+          eventName: 'GreenPro Summit 2026',
+          sessionsOfInterestOptions: [],
+          format: ['online'],
+        },
+      ]),
+    });
+
+    await expect(
+      service.submitEventRegistration(dto as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(eventRegistrationModel).not.toHaveBeenCalled();
+  });
+
+  it('allows the only format configured on the event', async () => {
+    eventModel.find.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([
+        {
+          eventName: 'GreenPro Summit 2026',
+          sessionsOfInterestOptions: [],
+          format: ['online'],
+        },
+      ]),
+    });
+
+    const result = await service.submitEventRegistration({
+      ...dto,
+      attendanceMode: 'online',
+    } as any);
+    expect(result.referenceCode).toBe('GP-00042');
   });
 
   it('maps duplicate key to 409 Conflict', async () => {

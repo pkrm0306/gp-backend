@@ -22,7 +22,7 @@ describe('optional-recaptcha.util', () => {
     ).toBe('preferred');
   });
 
-  it('manufacturer inquiry requires recaptcha on the payload', () => {
-    expect(isManufacturerInquiryRecaptchaRequired()).toBe(true);
+  it('manufacturer inquiry treats recaptcha as optional on the payload', () => {
+    expect(isManufacturerInquiryRecaptchaRequired()).toBe(false);
   });
 });

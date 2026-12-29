@@ -3,12 +3,23 @@ import {
   EVENT_FORMATS,
   EventFormat,
 } from '../schemas/event.schema';
+import {
+  EVENT_ATTENDANCE_MODES,
+  EventAttendanceMode,
+} from '../schemas/event-registration.schema';
 
 export const EVENT_WHO_SHOULD_ATTEND_MAX = 20;
 export const EVENT_WHO_SHOULD_ATTEND_ITEM_MAX = 100;
-export const EVENT_KEY_THEMES_MAX = 20;
-export const EVENT_KEY_THEME_HEADING_MAX = 80;
-export const EVENT_KEY_THEME_DESCRIPTION_MAX = 400;
+export const EVENT_HIGHLIGHTS_MAX = 20;
+export const EVENT_HIGHLIGHT_HEADING_MAX = 80;
+export const EVENT_HIGHLIGHT_DESCRIPTION_MAX = 400;
+
+/** @deprecated Use `EVENT_HIGHLIGHTS_MAX`. */
+export const EVENT_KEY_THEMES_MAX = EVENT_HIGHLIGHTS_MAX;
+/** @deprecated Use `EVENT_HIGHLIGHT_HEADING_MAX`. */
+export const EVENT_KEY_THEME_HEADING_MAX = EVENT_HIGHLIGHT_HEADING_MAX;
+/** @deprecated Use `EVENT_HIGHLIGHT_DESCRIPTION_MAX`. */
+export const EVENT_KEY_THEME_DESCRIPTION_MAX = EVENT_HIGHLIGHT_DESCRIPTION_MAX;
 /** Max inclusive calendar days for an event date range. */
 export const EVENT_PROGRAMME_MAX_DAYS = 30;
 /** Max programme slot rows per event (multi-day × multiple slots per day). */
@@ -18,11 +29,16 @@ export const EVENT_PROGRAMME_DESCRIPTION_MAX = 2000;
 export const EVENT_VENUE_AND_TRAVEL_MAX = 5000;
 export const EVENT_TAGS_MAX = 20;
 export const EVENT_TAG_ITEM_MAX = 40;
+export const EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX = 20;
+export const EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX = 100;
 
-export type EventKeyThemeRow = {
+export type EventHighlightRow = {
   heading: string;
   description: string;
 };
+
+/** @deprecated Use `EventHighlightRow`. */
+export type EventKeyThemeRow = EventHighlightRow;
 
 export type EventProgrammeAtAGlanceRow = {
   /** 1-based day index within the event date range. */
@@ -35,6 +51,10 @@ export type EventProgrammeAtAGlanceRow = {
 
 function readTrim(value: unknown): string {
   return String(value ?? '').trim();
+}
+
+function collapseWhitespace(value: unknown): string {
+  return readTrim(value).replace(/\s+/g, ' ');
 }
 
 /**
@@ -201,6 +221,72 @@ function normalizeStringList(
   return out;
 }
 
+function normalizeDedupedStringList(
+  raw: unknown,
+  options: {
+    fieldName: string;
+    maxItems: number;
+    maxItemLength: number;
+    collapseItemWhitespace?: boolean;
+    dedupeCaseInsensitive?: boolean;
+  },
+): string[] {
+  const items = parseArrayRaw(raw, options.fieldName);
+  const errors: Record<string, string> = {};
+  const out: string[] = [];
+  const seenLower = new Set<string>();
+
+  items.forEach((item, index) => {
+    const text =
+      typeof item === 'string' || typeof item === 'number'
+        ? options.collapseItemWhitespace
+          ? collapseWhitespace(item)
+          : readTrim(item)
+        : options.collapseItemWhitespace
+          ? collapseWhitespace(
+              (item as Record<string, unknown>)?.text ??
+                (item as Record<string, unknown>)?.label ??
+                (item as Record<string, unknown>)?.value,
+            )
+          : readTrim(
+              (item as Record<string, unknown>)?.text ??
+                (item as Record<string, unknown>)?.label ??
+                (item as Record<string, unknown>)?.value,
+            );
+    if (!text) {
+      return;
+    }
+    if (text.length > options.maxItemLength) {
+      errors[`${options.fieldName}[${index}]`] =
+        `Maximum ${options.maxItemLength} characters are allowed.`;
+      return;
+    }
+    if (options.dedupeCaseInsensitive) {
+      const key = text.toLowerCase();
+      if (seenLower.has(key)) {
+        return;
+      }
+      seenLower.add(key);
+    }
+    out.push(text);
+  });
+
+  if (out.length > options.maxItems) {
+    errors[`${options.fieldName}.max`] =
+      `Maximum ${options.maxItems} items are allowed.`;
+  }
+
+  if (Object.keys(errors).length > 0) {
+    throw new BadRequestException({
+      message: 'Validation failed',
+      fieldErrors: errors,
+      errors,
+    });
+  }
+
+  return out;
+}
+
 /** Inclusive day count between start/end dates (minimum 1). */
 export function computeEventDayCount(
   startDate: Date | null | undefined,
@@ -238,14 +324,14 @@ export function normalizeWhoShouldAttendInput(
   });
 }
 
-/** Validate and normalize key themes (heading + description). */
-export function normalizeKeyThemesInput(
+/** Validate and normalize event highlights (heading + description). */
+export function normalizeEventHighlightsInput(
   raw: unknown,
-): EventKeyThemeRow[] | undefined {
+): EventHighlightRow[] | undefined {
   if (raw === undefined) return undefined;
-  const items = parseArrayRaw(raw, 'keyThemes');
+  const items = parseArrayRaw(raw, 'eventHighlights');
   const errors: Record<string, string> = {};
-  const out: EventKeyThemeRow[] = [];
+  const out: EventHighlightRow[] = [];
 
   items.forEach((item, index) => {
     const rec = (item ?? {}) as Record<string, unknown>;
@@ -255,32 +341,33 @@ export function normalizeKeyThemesInput(
     const description = readTrim(
       rec.description ?? rec.text ?? rec.body ?? rec.detail,
     );
-    const prefix = `keyThemes[${index}]`;
+    const prefix = `eventHighlights[${index}]`;
 
     if (!heading && !description) {
       return;
     }
 
     if (!heading) {
-      errors[`${prefix}.heading`] = 'Key theme heading is required.';
-    } else if (heading.length > EVENT_KEY_THEME_HEADING_MAX) {
+      errors[`${prefix}.heading`] = 'Event highlight heading is required.';
+    } else if (heading.length > EVENT_HIGHLIGHT_HEADING_MAX) {
       errors[`${prefix}.heading`] =
-        `Maximum ${EVENT_KEY_THEME_HEADING_MAX} characters are allowed.`;
+        `Maximum ${EVENT_HIGHLIGHT_HEADING_MAX} characters are allowed.`;
     }
 
     if (!description) {
-      errors[`${prefix}.description`] = 'Key theme description is required.';
-    } else if (description.length > EVENT_KEY_THEME_DESCRIPTION_MAX) {
       errors[`${prefix}.description`] =
-        `Maximum ${EVENT_KEY_THEME_DESCRIPTION_MAX} characters are allowed.`;
+        'Event highlight description is required.';
+    } else if (description.length > EVENT_HIGHLIGHT_DESCRIPTION_MAX) {
+      errors[`${prefix}.description`] =
+        `Maximum ${EVENT_HIGHLIGHT_DESCRIPTION_MAX} characters are allowed.`;
     }
 
     out.push({ heading, description });
   });
 
-  if (out.length > EVENT_KEY_THEMES_MAX) {
-    errors['keyThemes.max'] =
-      `Maximum ${EVENT_KEY_THEMES_MAX} key themes are allowed.`;
+  if (out.length > EVENT_HIGHLIGHTS_MAX) {
+    errors['eventHighlights.max'] =
+      `Maximum ${EVENT_HIGHLIGHTS_MAX} event highlights are allowed.`;
   }
 
   if (Object.keys(errors).length > 0) {
@@ -293,6 +380,9 @@ export function normalizeKeyThemesInput(
 
   return out;
 }
+
+/** @deprecated Use `normalizeEventHighlightsInput`. */
+export const normalizeKeyThemesInput = normalizeEventHighlightsInput;
 
 /**
  * Admin UI groups programme slots as `{ day, date?, items: [{ time, description }] }`.
@@ -518,6 +608,110 @@ export function normalizeEventTagsInput(raw: unknown): string[] | undefined {
   });
 }
 
+/** Validate and normalize registration session checkbox labels on an event. */
+export function normalizeSessionsOfInterestOptionsInput(
+  raw: unknown,
+): string[] | undefined {
+  if (raw === undefined) return undefined;
+  return normalizeDedupedStringList(raw, {
+    fieldName: 'sessionsOfInterestOptions',
+    maxItems: EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX,
+    maxItemLength: EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX,
+    collapseItemWhitespace: true,
+    dedupeCaseInsensitive: true,
+  });
+}
+
+/**
+ * Validates registrant-selected session labels against the event's configured options.
+ * Returns canonical labels (event option casing) with duplicates removed.
+ */
+export function validateRegistrationSessionsOfInterest(
+  configuredOptions: string[],
+  submitted: unknown,
+): string[] {
+  const rawList = Array.isArray(submitted)
+    ? submitted
+    : submitted === undefined || submitted === null
+      ? []
+      : [submitted];
+  const trimmed = rawList
+    .map((s) => collapseWhitespace(s))
+    .filter(Boolean);
+
+  const options = mapSessionsOfInterestOptionsFromDoc({
+    sessionsOfInterestOptions: configuredOptions,
+  });
+
+  if (options.length === 0) {
+    if (trimmed.length > 0) {
+      throw new BadRequestException({
+        message: 'Validation failed',
+        errors: {
+          sessionsOfInterest:
+            'This event does not accept session selections.',
+        },
+        fieldErrors: {
+          sessionsOfInterest:
+            'This event does not accept session selections.',
+        },
+      });
+    }
+    return [];
+  }
+
+  const byLower = new Map(
+    options.map((label) => [label.toLowerCase(), label] as const),
+  );
+  const errors: Record<string, string> = {};
+  const out: string[] = [];
+  const seenLower = new Set<string>();
+
+  trimmed.forEach((value, index) => {
+    const canonical = byLower.get(value.toLowerCase());
+    if (!canonical) {
+      errors[`sessionsOfInterest[${index}]`] =
+        'Select from the sessions listed for this event.';
+      return;
+    }
+    const key = canonical.toLowerCase();
+    if (seenLower.has(key)) {
+      return;
+    }
+    seenLower.add(key);
+    out.push(canonical);
+  });
+
+  if (Object.keys(errors).length > 0) {
+    throw new BadRequestException({
+      message: 'Validation failed',
+      errors: {
+        sessionsOfInterest: 'One or more selected sessions are not valid for this event.',
+        ...errors,
+      },
+      fieldErrors: {
+        sessionsOfInterest: 'One or more selected sessions are not valid for this event.',
+        ...errors,
+      },
+    });
+  }
+
+  return out;
+}
+
+export function mapSessionsOfInterestOptionsFromDoc(doc: {
+  sessionsOfInterestOptions?: string[];
+}): string[] {
+  if (!Array.isArray(doc.sessionsOfInterestOptions)) return [];
+  return normalizeDedupedStringList(doc.sessionsOfInterestOptions, {
+    fieldName: 'sessionsOfInterestOptions',
+    maxItems: EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX,
+    maxItemLength: EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX,
+    collapseItemWhitespace: true,
+    dedupeCaseInsensitive: true,
+  });
+}
+
 export function mapWhoShouldAttendFromDoc(doc: {
   whoShouldAttend?: string[];
 }): string[] {
@@ -526,11 +720,17 @@ export function mapWhoShouldAttendFromDoc(doc: {
     : [];
 }
 
-export function mapKeyThemesFromDoc(doc: {
+export function mapEventHighlightsFromDoc(doc: {
+  eventHighlights?: Array<{ heading?: string; description?: string } | string>;
+  /** Legacy Mongo field name (read-only compat). */
   keyThemes?: Array<{ heading?: string; description?: string } | string>;
-}): EventKeyThemeRow[] {
-  if (!Array.isArray(doc.keyThemes)) return [];
-  return doc.keyThemes
+}): EventHighlightRow[] {
+  const source = Array.isArray(doc.eventHighlights)
+    ? doc.eventHighlights
+    : Array.isArray(doc.keyThemes)
+      ? doc.keyThemes
+      : [];
+  return source
     .map((item) => {
       if (typeof item === 'string' || typeof item === 'number') {
         const heading = readTrim(item);
@@ -541,10 +741,13 @@ export function mapKeyThemesFromDoc(doc: {
         description: readTrim((item as { description?: string })?.description),
       };
     })
-    .filter((item): item is EventKeyThemeRow =>
+    .filter((item): item is EventHighlightRow =>
       Boolean(item && (item.heading || item.description)),
     );
 }
+
+/** @deprecated Use `mapEventHighlightsFromDoc`. */
+export const mapKeyThemesFromDoc = mapEventHighlightsFromDoc;
 
 export function mapProgrammeAtAGlanceFromDoc(doc: {
   programmeAtAGlance?: Array<{
@@ -645,4 +848,46 @@ export function mapEventFormatFromDoc(doc: {
     }
   }
   return out;
+}
+
+/** CMS `inperson` / `online` → website registration `attendanceMode`. */
+export function eventFormatToAttendanceMode(
+  format: EventFormat,
+): EventAttendanceMode {
+  return format === 'inperson' ? 'in-person' : 'online';
+}
+
+/** Allowed registration modes for an event. Empty CMS format → both (legacy rows). */
+export function allowedAttendanceModesForEventFormats(
+  eventFormats: EventFormat[] | undefined,
+): EventAttendanceMode[] {
+  const formats = mapEventFormatFromDoc({ format: eventFormats ?? [] });
+  if (formats.length === 0) {
+    return [...EVENT_ATTENDANCE_MODES];
+  }
+  return formats.map(eventFormatToAttendanceMode);
+}
+
+/**
+ * Ensures `attendanceMode` is allowed for the event's configured format(s).
+ * @throws BadRequestException when the mode is not offered for this event.
+ */
+export function validateRegistrationAttendanceMode(
+  eventFormats: EventFormat[] | undefined,
+  attendanceMode: string,
+): EventAttendanceMode {
+  const allowed = allowedAttendanceModesForEventFormats(eventFormats);
+  const mode = String(attendanceMode ?? '').trim() as EventAttendanceMode;
+  if (allowed.includes(mode)) {
+    return mode;
+  }
+  throw new BadRequestException({
+    message: 'attendanceMode is not available for this event',
+    errors: {
+      attendanceMode:
+        allowed.length === 1
+          ? `This event only supports: ${allowed[0]}`
+          : `Must be one of: ${allowed.join(', ')}`,
+    },
+  });
 }

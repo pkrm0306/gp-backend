@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import {
+  WebsiteConsentAudit,
+  WebsiteConsentAuditSchema,
+} from '../../website/schemas/website-consent-audit.schema';
 
 export const EVENT_REGISTRATION_STATUSES = [
   'new',
@@ -86,6 +90,9 @@ export class EventRegistration {
 
   @Prop({ required: true, type: Boolean, default: true })
   consent: boolean;
+
+  @Prop({ type: WebsiteConsentAuditSchema, required: false })
+  consentAudit?: WebsiteConsentAudit;
 
   @Prop({ required: false, trim: true, default: '' })
   sourcePath: string;

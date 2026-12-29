@@ -1,15 +1,21 @@
 import {
   EVENT_WHO_SHOULD_ATTEND_ITEM_MAX,
   computeEventDayCount,
+  allowedAttendanceModesForEventFormats,
   mapEventFormatFromDoc,
+  validateRegistrationAttendanceMode,
   normalizeEventFormatInput,
-  normalizeKeyThemesInput,
+  normalizeEventHighlightsInput,
   normalizeProgrammeAtAGlanceInput,
   normalizeVenueAndTravelInput,
   normalizeWhoShouldAttendInput,
   normalizeEventTagsInput,
+  normalizeSessionsOfInterestOptionsInput,
+  mapSessionsOfInterestOptionsFromDoc,
+  validateRegistrationSessionsOfInterest,
   pickFormArrayField,
 } from './event-detail-sections.util';
+import { BadRequestException } from '@nestjs/common';
 
 describe('event detail sections normalize', () => {
   it('computes inclusive day count from start/end', () => {
@@ -27,12 +33,12 @@ describe('event detail sections normalize', () => {
     ).toBe(3);
   });
 
-  it('accepts whoShouldAttend / keyThemes / tags arrays', () => {
+  it('accepts whoShouldAttend / eventHighlights / tags arrays', () => {
     expect(normalizeWhoShouldAttendInput(['Architects'])).toEqual([
       'Architects',
     ]);
     expect(
-      normalizeKeyThemesInput([
+      normalizeEventHighlightsInput([
         {
           heading: 'Net-zero materials',
           description: 'Pathways to lower embodied carbon.',
@@ -67,12 +73,34 @@ describe('event detail sections normalize', () => {
     ]);
   });
 
-  it('requires heading and description for key themes', () => {
+  it('maps event format to allowed attendance modes', () => {
+    expect(allowedAttendanceModesForEventFormats(['inperson'])).toEqual([
+      'in-person',
+    ]);
+    expect(allowedAttendanceModesForEventFormats(['online'])).toEqual([
+      'online',
+    ]);
+    expect(allowedAttendanceModesForEventFormats(['inperson', 'online'])).toEqual(
+      ['in-person', 'online'],
+    );
+    expect(allowedAttendanceModesForEventFormats([])).toEqual([
+      'in-person',
+      'online',
+    ]);
+    expect(validateRegistrationAttendanceMode(['online'], 'online')).toBe(
+      'online',
+    );
     expect(() =>
-      normalizeKeyThemesInput([{ heading: 'Net-zero materials' }]),
+      validateRegistrationAttendanceMode(['online'], 'in-person'),
+    ).toThrow();
+  });
+
+  it('requires heading and description for event highlights', () => {
+    expect(() =>
+      normalizeEventHighlightsInput([{ heading: 'Net-zero materials' }]),
     ).toThrow();
     expect(() =>
-      normalizeKeyThemesInput([
+      normalizeEventHighlightsInput([
         { description: 'Pathways to lower embodied carbon.' },
       ]),
     ).toThrow();
@@ -227,5 +255,46 @@ describe('event detail sections normalize', () => {
   it('returns undefined when field omitted', () => {
     expect(normalizeWhoShouldAttendInput(undefined)).toBeUndefined();
     expect(normalizeProgrammeAtAGlanceInput(undefined)).toBeUndefined();
+  });
+
+  it('normalizes sessionsOfInterestOptions with dedupe and whitespace collapse', () => {
+    expect(
+      normalizeSessionsOfInterestOptionsInput([
+        'Opening keynote',
+        'opening   keynote',
+        'Product showcase',
+      ]),
+    ).toEqual(['Opening keynote', 'Product showcase']);
+    expect(
+      mapSessionsOfInterestOptionsFromDoc({
+        sessionsOfInterestOptions: ['A', 'B', 'C'],
+      }),
+    ).toEqual(['A', 'B', 'C']);
+  });
+
+  it('validates registration sessions against configured options', () => {
+    const options = ['Opening keynote', 'Product showcase', 'Workshop'];
+    expect(validateRegistrationSessionsOfInterest(options, ['Opening keynote', 'Workshop'])).toEqual([
+      'Opening keynote',
+      'Workshop',
+    ]);
+    expect(() =>
+      validateRegistrationSessionsOfInterest(options, ['Unknown session']),
+    ).toThrow(BadRequestException);
+    expect(validateRegistrationSessionsOfInterest([], undefined)).toEqual([]);
+    expect(validateRegistrationSessionsOfInterest([], [])).toEqual([]);
+    expect(() =>
+      validateRegistrationSessionsOfInterest([], ['Legacy session']),
+    ).toThrow(BadRequestException);
+  });
+
+  it('validates against updated option list only (no rewrite of prior rules)', () => {
+    const oldOptions = ['A', 'B', 'C'];
+    const newOptions = ['X', 'Y'];
+    expect(validateRegistrationSessionsOfInterest(oldOptions, ['A', 'C'])).toEqual(['A', 'C']);
+    expect(validateRegistrationSessionsOfInterest(newOptions, ['A'])).toThrow(
+      BadRequestException,
+    );
+    expect(validateRegistrationSessionsOfInterest(newOptions, ['X'])).toEqual(['X']);
   });
 });

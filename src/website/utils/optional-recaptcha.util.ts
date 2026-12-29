@@ -1,9 +1,10 @@
 /**
  * Manufacturer inquiry does not use a separate verify endpoint.
- * Token is sent as `recaptchaToken` on the inquiry payload and verified inline.
+ * Token is sent as `recaptchaToken` on the inquiry payload and verified inline
+ * when present.
  */
 export function isManufacturerInquiryRecaptchaRequired(): boolean {
-  return true;
+  return false;
 }
 
 /** Read reCAPTCHA token from header or body (preferred field: recaptchaToken). */

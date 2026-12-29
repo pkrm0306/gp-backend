@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsEmail,
@@ -8,6 +9,7 @@ import {
   IsOptional,
   IsString,
   Length,
+  ValidateIf,
 } from 'class-validator';
 import {
   EVENT_FORMATS,
@@ -83,7 +85,11 @@ export class UpdateEventDto {
   })
   @IsOptional()
   @Transform(({ value }) => normalizeEventFormatInput(value))
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
+  @ArrayMinSize(1, {
+    message: 'format must include at least one of inperson or online',
+  })
   @ArrayUnique()
   @IsIn([...EVENT_FORMATS], { each: true })
   format?: EventFormat[];

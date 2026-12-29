@@ -41,13 +41,15 @@ import {
   primaryEventBrochureLink,
 } from '../events/utils/event-brochures.util';
 import {
+  allowedAttendanceModesForEventFormats,
   mapEventFormatFromDoc,
   mapEventTagsFromDoc,
-  mapKeyThemesFromDoc,
+  mapEventHighlightsFromDoc,
   mapProgrammeAtAGlanceFromDoc,
+  mapSessionsOfInterestOptionsFromDoc,
   mapVenueAndTravelFromDoc,
   mapWhoShouldAttendFromDoc,
-  type EventKeyThemeRow,
+  type EventHighlightRow,
   type EventProgrammeAtAGlanceRow,
 } from '../events/utils/event-detail-sections.util';
 import { Article, ArticleDocument } from '../articles/schemas/article.schema';
@@ -1114,6 +1116,7 @@ export class AdminService {
       primaryEventBrochureLink(brochures) ||
       String((rest as any)?.brochureLink ?? '').trim() ||
       DEFAULT_EVENT_BROCHURE_LINK;
+    const eventFormats = mapEventFormatFromDoc(rest ?? {});
     return {
       ...rest,
       eventDate: datePart || (rest as any)?.eventDate,
@@ -1132,11 +1135,14 @@ export class AdminService {
       brochures,
       brochureLink,
       whoShouldAttend: mapWhoShouldAttendFromDoc(rest ?? {}),
-      keyThemes: mapKeyThemesFromDoc(rest ?? {}),
+      eventHighlights: mapEventHighlightsFromDoc(rest ?? {}),
       programmeAtAGlance: mapProgrammeAtAGlanceFromDoc(rest ?? {}),
       venueAndTravel: mapVenueAndTravelFromDoc(rest ?? {}),
       tags: mapEventTagsFromDoc(rest ?? {}),
-      format: mapEventFormatFromDoc(rest ?? {}),
+      sessionsOfInterestOptions: mapSessionsOfInterestOptionsFromDoc(rest ?? {}),
+      format: eventFormats,
+      allowedAttendanceModes:
+        allowedAttendanceModesForEventFormats(eventFormats),
       ...(id ? { id } : {}),
     };
   }
@@ -1192,10 +1198,11 @@ export class AdminService {
     galleryType?: string;
     registrationLink?: string;
     whoShouldAttend?: string[];
-    keyThemes?: EventKeyThemeRow[];
+    eventHighlights?: EventHighlightRow[];
     programmeAtAGlance?: EventProgrammeAtAGlanceRow[];
     venueAndTravel?: string;
     tags?: string[];
+    sessionsOfInterestOptions?: string[];
     format?: EventFormat[];
   }) {
     const eventId = await this.nextEventId();
@@ -1229,10 +1236,11 @@ export class AdminService {
       contactPersonPhone: payload.contactPersonPhone,
       registrationLink: payload.registrationLink,
       whoShouldAttend: payload.whoShouldAttend ?? [],
-      keyThemes: payload.keyThemes ?? [],
+      eventHighlights: payload.eventHighlights ?? [],
       programmeAtAGlance: payload.programmeAtAGlance ?? [],
       venueAndTravel: payload.venueAndTravel ?? '',
       tags: payload.tags ?? [],
+      sessionsOfInterestOptions: payload.sessionsOfInterestOptions ?? [],
       eventStatus:
         payload.eventStatus === 0 || payload.eventStatus === 1
           ? payload.eventStatus
@@ -1267,10 +1275,11 @@ export class AdminService {
       galleryType?: string;
       registrationLink?: string;
       whoShouldAttend?: string[];
-      keyThemes?: EventKeyThemeRow[];
+      eventHighlights?: EventHighlightRow[];
       programmeAtAGlance?: EventProgrammeAtAGlanceRow[];
       venueAndTravel?: string;
       tags?: string[];
+      sessionsOfInterestOptions?: string[];
       format?: EventFormat[];
       eventStatus?: number;
     },
@@ -1367,7 +1376,11 @@ export class AdminService {
     if (payload.whoShouldAttend !== undefined) {
       $set.whoShouldAttend = payload.whoShouldAttend;
     }
-    if (payload.keyThemes !== undefined) $set.keyThemes = payload.keyThemes;
+    const $unset: Record<string, string> = {};
+    if (payload.eventHighlights !== undefined) {
+      $set.eventHighlights = payload.eventHighlights;
+      $unset.keyThemes = '';
+    }
     if (payload.programmeAtAGlance !== undefined) {
       $set.programmeAtAGlance = payload.programmeAtAGlance;
     }
@@ -1375,9 +1388,17 @@ export class AdminService {
       $set.venueAndTravel = payload.venueAndTravel;
     }
     if (payload.tags !== undefined) $set.tags = payload.tags;
+    if (payload.sessionsOfInterestOptions !== undefined) {
+      $set.sessionsOfInterestOptions = payload.sessionsOfInterestOptions;
+    }
     if (payload.format !== undefined) $set.format = payload.format;
     if (payload.eventStatus === 0 || payload.eventStatus === 1) {
       $set.eventStatus = payload.eventStatus;
+    }
+
+    const update: Record<string, unknown> = { $set };
+    if (Object.keys($unset).length > 0) {
+      update.$unset = $unset;
     }
 
     const updated = await this.eventModel
@@ -1387,7 +1408,7 @@ export class AdminService {
           ...this.eventKindMatch(kind),
           ...NOT_SOFT_DELETED,
         },
-        { $set },
+        update,
         { new: true },
       )
       .lean()
@@ -1405,7 +1426,7 @@ export class AdminService {
       .find({ ...this.eventKindMatch(kind), ...NOT_SOFT_DELETED })
       .sort({ createdDate: -1, _id: -1 })
       .select(
-        'eventName eventDescription eventImage event_image galleryImages galleryType eventDate eventStartDate eventEndDate eventStartTime eventEndTime eventLocation format eventStatus createdDate updatedDate eventId registrationLink brochureLink brochures whoShouldAttend keyThemes programmeAtAGlance venueAndTravel tags',
+        'eventName eventDescription eventImage event_image galleryImages galleryType eventDate eventStartDate eventEndDate eventStartTime eventEndTime eventLocation format eventStatus createdDate updatedDate eventId registrationLink brochureLink brochures whoShouldAttend eventHighlights keyThemes programmeAtAGlance venueAndTravel tags sessionsOfInterestOptions',
       )
       .lean()
       .exec();
@@ -1441,7 +1462,7 @@ export class AdminService {
         .skip((safePage - 1) * safePerPage)
         .limit(safePerPage)
         .select(
-          'eventName eventDescription eventImage event_image galleryImages galleryType eventDate eventStartDate eventEndDate eventStartTime eventEndTime eventLocation format eventStatus createdDate updatedDate eventId registrationLink brochureLink brochures whoShouldAttend keyThemes programmeAtAGlance venueAndTravel tags',
+          'eventName eventDescription eventImage event_image galleryImages galleryType eventDate eventStartDate eventEndDate eventStartTime eventEndTime eventLocation format eventStatus createdDate updatedDate eventId registrationLink brochureLink brochures whoShouldAttend eventHighlights keyThemes programmeAtAGlance venueAndTravel tags sessionsOfInterestOptions',
         )
         .lean()
         .exec(),
@@ -1473,6 +1494,7 @@ export class AdminService {
     const visible = isEventVisibleOnWebsite(e ?? {});
     const brochures = mapEventBrochuresFromDoc(e ?? {});
     const registrationLink = resolveOptionalEventUrl(e?.registrationLink);
+    const eventFormats = mapEventFormatFromDoc(e ?? {});
     return {
       s_no: serialNo,
       id: String(e._id),
@@ -1493,7 +1515,9 @@ export class AdminService {
       eventEndDate: endDatePart,
       dateTime: [datePart, timePart].filter(Boolean).join(' '),
       location: String(e.eventLocation ?? ''),
-      format: mapEventFormatFromDoc(e ?? {}),
+      format: eventFormats,
+      allowedAttendanceModes:
+        allowedAttendanceModesForEventFormats(eventFormats),
       is_active: visible,
       ...(registrationLink ? { registrationLink } : {}),
       brochures,
@@ -1502,10 +1526,11 @@ export class AdminService {
         e.brochureLink ||
         DEFAULT_EVENT_BROCHURE_LINK,
       whoShouldAttend: mapWhoShouldAttendFromDoc(e ?? {}),
-      keyThemes: mapKeyThemesFromDoc(e ?? {}),
+      eventHighlights: mapEventHighlightsFromDoc(e ?? {}),
       programmeAtAGlance: mapProgrammeAtAGlanceFromDoc(e ?? {}),
       venueAndTravel: mapVenueAndTravelFromDoc(e ?? {}),
       tags: mapEventTagsFromDoc(e ?? {}),
+      sessionsOfInterestOptions: mapSessionsOfInterestOptionsFromDoc(e ?? {}),
     };
   }
 
@@ -3864,8 +3889,10 @@ export class AdminService {
           manufacturerId?: Types.ObjectId;
         }
       >;
+      geoNames: Map<string, { countryName: string; stateName: string }>;
     },
   ) {
+    const geo = lookups.geoNames.get(String(r._id ?? r.id ?? ''));
     const manufacturerId = String(r.manufacturerId ?? '').trim();
     const categoryId = String(r.categoryId ?? '').trim();
     const productId = String(r.productId ?? '').trim();
@@ -3897,6 +3924,11 @@ export class AdminService {
         typeof r.message === 'string' ? String(r.message).trim() : '',
       designation: String(r.designation ?? ''),
       organisation: String(r.organisation ?? ''),
+      countryId: String(r.countryId ?? ''),
+      countryName: geo?.countryName ?? '',
+      stateId: String(r.stateId ?? ''),
+      stateName: geo?.stateName ?? '',
+      enquiryType: String(r.enquiryType ?? ''),
       manufacturerId: resolvedManufacturerId,
       manufacturerName: String(manufacturer?.manufacturerName ?? '').trim(),
       gpInternalId: String(manufacturer?.gpInternalId ?? '').trim() || undefined,
@@ -3956,7 +3988,7 @@ export class AdminService {
     const manufacturerObjectIds = this.collectValidObjectIds(manufacturerIdSet);
     const categoryObjectIds = this.collectValidObjectIds(categoryIdSet);
 
-    const [manufacturers, categories] = await Promise.all([
+    const [manufacturers, categories, geoNames] = await Promise.all([
       manufacturerObjectIds.length
         ? this.manufacturerModel
             .find({ _id: { $in: manufacturerObjectIds } })
@@ -3971,6 +4003,7 @@ export class AdminService {
             .lean()
             .exec()
         : Promise.resolve([]),
+      this.resolveContactGeoNames(rows),
     ]);
 
     const manufacturerById = new Map(
@@ -3984,6 +4017,7 @@ export class AdminService {
         manufacturerById,
         categoryById,
         productById,
+        geoNames,
       }),
     );
   }
@@ -3992,7 +4026,7 @@ export class AdminService {
     const rows = await this.contactMessageModel
       .find({ inquiryType: 'product', ...NOT_SOFT_DELETED })
       .select(
-        'name email phoneNumber message designation organisation manufacturerId productId categoryId urnNumber createdAt isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
+        'name email phoneNumber message designation organisation countryId stateId enquiryType manufacturerId productId categoryId urnNumber createdAt isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
       )
       .sort({ createdAt: -1, _id: -1 })
       .lean()
@@ -4019,7 +4053,7 @@ export class AdminService {
     const msg = await this.contactMessageModel
       .findOne({ _id: objectId, inquiryType: 'product', ...NOT_SOFT_DELETED })
       .select(
-        'name email phoneNumber message designation organisation manufacturerId productId categoryId urnNumber createdAt isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
+        'name email phoneNumber message designation organisation countryId stateId enquiryType manufacturerId productId categoryId urnNumber createdAt isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
       )
       .lean()
       .exec();

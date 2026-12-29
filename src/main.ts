@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { validationExceptionFactory } from './common/utils/validation-exception.factory';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import {
   ExpressAdapter,
@@ -251,6 +252,7 @@ async function bootstrap() {
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
+      exceptionFactory: validationExceptionFactory,
     }),
   );
 

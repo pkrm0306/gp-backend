@@ -38,6 +38,8 @@ import {
   VendorUserDocument,
 } from '../vendor-users/schemas/vendor-user.schema';
 import { ManufacturerInquiryDto } from './dto/manufacturer-inquiry.dto';
+import type { Request } from 'express';
+import { buildWebsiteConsentAudit } from './utils/website-consent.util';
 import { resolveManufacturerInquiryPhone } from '../common/utils/normalize-phone-with-country-code.util';
 import { ManufacturersService } from '../manufacturers/manufacturers.service';
 import { ListManufacturersQueryDto } from '../manufacturers/dto/list-manufacturers-query.dto';
@@ -86,9 +88,7 @@ import {
 } from '../categories/schemas/category.schema';
 import { Country, CountryDocument } from '../countries/schemas/country.schema';
 import { State, StateDocument } from '../states/schemas/state.schema';
-import {
-  matchWebsitePublicCertifiedProducts,
-} from '../product-registration/constants/website-public-product.filter';
+import { matchWebsitePublicCertifiedProducts } from '../product-registration/constants/website-public-product.filter';
 import { resolveStoredUploadUrl } from '../utils/upload-file.util';
 import {
   NEWSLETTER_SUBSCRIBER_COLLECTIONS,
@@ -100,6 +100,13 @@ import {
   NOT_SOFT_DELETED,
   SoftDeleteUtil,
 } from '../common/utils/soft-delete.util';
+import { slugifyPublicName } from '../common/utils/unique-slug.util';
+import {
+  mapSessionsOfInterestOptionsFromDoc,
+  validateRegistrationSessionsOfInterest,
+  validateRegistrationAttendanceMode,
+  mapEventFormatFromDoc,
+} from '../events/utils/event-detail-sections.util';
 
 function buildSubscribedFor(dto: NewsletterSubscribeDto): string[] {
   const prefs: string[] = [];
@@ -186,6 +193,74 @@ export class WebsiteService {
     private readonly websiteAnalytics: WebsiteAnalyticsService,
     private readonly recaptchaService: RecaptchaService,
   ) {}
+
+  /**
+   * Verify reCAPTCHA when a token is present.
+   * Website forms may omit the token; a provided token is still checked.
+   */
+  private async verifyOptionalRecaptcha(dto: unknown): Promise<void> {
+    const recaptchaToken = pickRecaptchaToken(dto as Record<string, unknown>);
+    if (recaptchaToken) {
+      await this.recaptchaService.assertRecaptchaToken(recaptchaToken);
+    }
+  }
+
+  /** Match a published event row for public registration (slug / title / numeric id). */
+  private async resolveEventForRegistration(
+    eventSlug: string,
+    eventTitle: string,
+  ): Promise<{
+    sessionsOfInterestOptions: string[];
+    format: ReturnType<typeof mapEventFormatFromDoc>;
+  }> {
+    const slug = String(eventSlug ?? '')
+      .trim()
+      .toLowerCase();
+    const title = String(eventTitle ?? '').trim();
+
+    const or: Record<string, unknown>[] = [];
+    if (title) {
+      or.push({
+        eventName: new RegExp(
+          `^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+          'i',
+        ),
+      });
+    }
+    if (slug && /^\d+$/.test(slug)) {
+      or.push({ eventId: Number(slug) });
+    }
+
+    let event =
+      or.length > 0
+        ? await this.eventModel
+            .findOne({ ...NOT_SOFT_DELETED, $or: or })
+            .select('sessionsOfInterestOptions eventName format')
+            .lean()
+            .exec()
+        : null;
+
+    if (!event && slug) {
+      const candidates = await this.eventModel
+        .find({ ...NOT_SOFT_DELETED })
+        .select('sessionsOfInterestOptions eventName format')
+        .sort({ createdDate: -1 })
+        .limit(200)
+        .lean()
+        .exec();
+      event =
+        (candidates ?? []).find(
+          (row) => slugifyPublicName(String(row.eventName ?? '')) === slug,
+        ) ?? null;
+    }
+
+    return {
+      sessionsOfInterestOptions: mapSessionsOfInterestOptionsFromDoc(
+        event ?? {},
+      ),
+      format: mapEventFormatFromDoc(event ?? {}),
+    };
+  }
 
   private async nextEventRegistrationReferenceCode(): Promise<string> {
     const doc = await this.eventRegistrationCounterModel
@@ -303,11 +378,7 @@ export class WebsiteService {
       'category',
     );
     const normalizedManufacturerImage = manufacturerOnly
-      ? this.normalizeWebsiteImageUrl(
-          manufacturerOnly,
-          origin,
-          'manufacturer',
-        )
+      ? this.normalizeWebsiteImageUrl(manufacturerOnly, origin, 'manufacturer')
       : null;
     const cardImage = normalizedProductImage ?? normalizedCategoryImage;
     const seo = resolveSeoMeta({
@@ -321,14 +392,14 @@ export class WebsiteService {
         normalizedCategoryImage ??
         categoryOnly,
     });
-    const metaImageSource
-      = seo.meta_image ?? cardImage ?? productOnly ?? categoryOnly;
+    const metaImageSource =
+      seo.meta_image ?? cardImage ?? productOnly ?? categoryOnly;
     const meta_image = metaImageSource
-      ? this.normalizeWebsiteImageUrl(
+      ? (this.normalizeWebsiteImageUrl(
           this.pickImagePath(metaImageSource),
           origin,
           'product',
-        ) ?? metaImageSource
+        ) ?? metaImageSource)
       : null;
 
     return {
@@ -356,11 +427,15 @@ export class WebsiteService {
       id: String(query.id || '').trim(),
       page: query.page ?? 1,
       limit: query.limit ?? 10,
-      search: String(query.search || '').trim().toLowerCase(),
+      search: String(query.search || '')
+        .trim()
+        .toLowerCase(),
       manufacturerName: String(query.manufacturerName || '')
         .trim()
         .toLowerCase(),
-      gpInternalId: String(query.gpInternalId || '').trim().toLowerCase(),
+      gpInternalId: String(query.gpInternalId || '')
+        .trim()
+        .toLowerCase(),
       manufacturerInitial: String(query.manufacturerInitial || '')
         .trim()
         .toLowerCase(),
@@ -380,7 +455,11 @@ export class WebsiteService {
   }
 
   private async invalidateNewsletterSubscribersCache(): Promise<void> {
-    const key = this.redisService.buildKey('website', 'newsletter', 'subscribers');
+    const key = this.redisService.buildKey(
+      'website',
+      'newsletter',
+      'subscribers',
+    );
     await this.redisService.del(key).catch((error) => {
       this.logger.warn(
         `Newsletter cache invalidation failed: ${(error as Error)?.message || 'unknown'}`,
@@ -392,8 +471,13 @@ export class WebsiteService {
   async getPublicManufacturersPaginated(query: ListManufacturersQueryDto) {
     const cacheKey = this.buildManufacturersWebsiteCacheKey(query);
     try {
-      const cached = await this.redisService.get<Record<string, unknown>>(cacheKey);
-      if (cached && typeof cached === 'object' && Array.isArray((cached as any).data)) {
+      const cached =
+        await this.redisService.get<Record<string, unknown>>(cacheKey);
+      if (
+        cached &&
+        typeof cached === 'object' &&
+        Array.isArray((cached as any).data)
+      ) {
         return cached;
       }
     } catch (error) {
@@ -564,7 +648,7 @@ export class WebsiteService {
       'website',
       'public',
       'events',
-      'v8',
+      'v10',
       String(page),
       String(limit),
       this.shortHash(origin),
@@ -668,11 +752,7 @@ export class WebsiteService {
           ? String(a.description ?? '').trim()
           : shortDescription;
       const images = (
-        Array.isArray(a.images)
-          ? a.images
-          : a.image
-            ? [a.image]
-            : []
+        Array.isArray(a.images) ? a.images : a.image ? [a.image] : []
       )
         .map((img) => normalizeImageUrl(img))
         .filter(Boolean);
@@ -798,10 +878,11 @@ export class WebsiteService {
     limit: number,
     origin: string,
   ) {
-    const rows = await this.productRegistrationService.searchPublicCertifiedProducts(
-      q,
-      limit,
-    );
+    const rows =
+      await this.productRegistrationService.searchPublicCertifiedProducts(
+        q,
+        limit,
+      );
     return {
       message: 'Product suggestions retrieved successfully',
       data: rows.map((row: Record<string, unknown>) =>
@@ -892,7 +973,11 @@ export class WebsiteService {
       ...(dto.categorySlugs ?? []),
       ...(dto.categorySlug ? [dto.categorySlug] : []),
     ]
-      .map((s) => String(s ?? '').trim().toLowerCase())
+      .map((s) =>
+        String(s ?? '')
+          .trim()
+          .toLowerCase(),
+      )
       .filter(Boolean);
     if (categorySlugs.length > 0) {
       const resolvedIds: string[] = [];
@@ -926,10 +1011,7 @@ export class WebsiteService {
     }
 
     // Nested deep-link: product must belong to category + manufacturer pair.
-    if (
-      productSlug &&
-      (categorySlugs.length > 0 || manufacturerSlug)
-    ) {
+    if (productSlug && (categorySlugs.length > 0 || manufacturerSlug)) {
       await this.productRegistrationService.assertPublicProductSlugBelongsToParents(
         {
           productSlug,
@@ -1006,10 +1088,13 @@ export class WebsiteService {
       'certified-products',
       'flat',
       'v16-renewal-visibility',
-      this.shortHash(this.stableJsonStringify({ ...(resolvedDto as object), origin })),
+      this.shortHash(
+        this.stableJsonStringify({ ...(resolvedDto as object), origin }),
+      ),
     );
     try {
-      const cached = await this.redisService.get<Record<string, unknown>>(cacheKey);
+      const cached =
+        await this.redisService.get<Record<string, unknown>>(cacheKey);
       if (cached && Array.isArray((cached as { data?: unknown[] }).data)) {
         return {
           ...cached,
@@ -1034,7 +1119,8 @@ export class WebsiteService {
     );
 
     const hasLocationFilter = Boolean(
-      resolvedDto.countryId ?? (resolvedDto.stateIds ?? resolvedDto.state_ids)?.length,
+      resolvedDto.countryId ??
+      (resolvedDto.stateIds ?? resolvedDto.state_ids)?.length,
     );
     const message =
       result.total === 0 && hasLocationFilter
@@ -1070,8 +1156,13 @@ export class WebsiteService {
       this.shortHash(this.stableJsonStringify({ ...(dto as object) })),
     );
     try {
-      const cached = await this.redisService.get<Record<string, unknown>>(cacheKey);
-      if (cached && typeof cached === 'object' && Array.isArray((cached as any).data)) {
+      const cached =
+        await this.redisService.get<Record<string, unknown>>(cacheKey);
+      if (
+        cached &&
+        typeof cached === 'object' &&
+        Array.isArray((cached as any).data)
+      ) {
         return {
           ...cached,
           message: 'Certified products retrieved successfully',
@@ -1104,10 +1195,7 @@ export class WebsiteService {
     return { ...result, message: 'Certified products retrieved successfully' };
   }
 
-  async getPublicCertifiedProductPassport(
-    productId: string,
-    origin?: string,
-  ) {
+  async getPublicCertifiedProductPassport(productId: string, origin?: string) {
     const normalizedProductId = String(productId ?? '').trim();
     if (!normalizedProductId) {
       throw new BadRequestException('productId is required');
@@ -1189,14 +1277,14 @@ export class WebsiteService {
         productImage,
     );
     const meta_image = metaImageSource
-      ? this.normalizeWebsiteImageUrl(
+      ? (this.normalizeWebsiteImageUrl(
           metaImageSource,
           resolvedOrigin,
           'product',
         ) ??
         productImageUrl ??
         productImage ??
-        metaImageSource
+        metaImageSource)
       : null;
 
     return {
@@ -1216,7 +1304,12 @@ export class WebsiteService {
   }
 
   async getPublicWebsiteStats() {
-    const cacheKey = this.redisService.buildKey('website', 'public', 'stats', 'v8');
+    const cacheKey = this.redisService.buildKey(
+      'website',
+      'public',
+      'stats',
+      'v8',
+    );
     try {
       const cached = await this.redisService.get<{
         message: string;
@@ -1414,7 +1507,9 @@ export class WebsiteService {
     return { message: 'Manufacturers retrieved successfully', ...payload };
   }
 
-  async getCategoriesByManufacturerPublic(dto: PublicManufacturerCategoriesDto) {
+  async getCategoriesByManufacturerPublic(
+    dto: PublicManufacturerCategoriesDto,
+  ) {
     const manufacturerSlug = String(dto.manufacturerSlug ?? '')
       .trim()
       .toLowerCase();
@@ -1512,11 +1607,11 @@ export class WebsiteService {
     }
   }
 
-  async subscribeNewsletter(dto: NewsletterSubscribeDto) {
-    // Google reCAPTCHA v2 — verify before any newsletter business logic.
-    await this.recaptchaService.assertRecaptchaToken(
-      pickRecaptchaToken(dto as unknown as Record<string, unknown>),
-    );
+  async subscribeNewsletter(dto: NewsletterSubscribeDto, req?: Request) {
+    const consentAudit = buildWebsiteConsentAudit(dto, req);
+
+    // Google reCAPTCHA v2 — verify after consent (validated on DTO) is captured.
+    await this.verifyOptionalRecaptcha(dto);
 
     const email = dto.email.trim().toLowerCase();
     if (!email) {
@@ -1538,6 +1633,10 @@ export class WebsiteService {
             isDeleted: false,
             deletedAt: null,
             updatedAt: new Date(),
+            lastConsentAudit: consentAudit,
+          },
+          $push: {
+            consentHistory: consentAudit,
           },
           $setOnInsert: {
             createdAt: new Date(),
@@ -1653,7 +1752,9 @@ export class WebsiteService {
    * `newsletter_subscribers` docs. Re-subscribes sort by latest activity
    * (updatedAt / createdAt), not the original signup date.
    */
-  private async loadNewsletterSubscriberDocs(): Promise<Record<string, unknown>[]> {
+  private async loadNewsletterSubscriberDocs(): Promise<
+    Record<string, unknown>[]
+  > {
     const projection = {
       email: 1,
       subscribedFor: 1,
@@ -1687,13 +1788,6 @@ export class WebsiteService {
     return sortNewsletterSubscribersByActivity(Array.from(byEmail.values()));
   }
 
-  /**
-   * Stores a website "Contact Us" form submission.
-   *
-   * Sample Mongo (Mongoose) insert:
-   *   const doc = new this.contactMessageModel(payload);
-   *   await doc.save();
-   */
   private stateBelongsToCountry(
     state: Record<string, unknown>,
     country: Record<string, unknown>,
@@ -1767,19 +1861,27 @@ export class WebsiteService {
     }
   }
 
-  async submitContact(dto: ContactSubmitDto) {
+  /**
+   * Stores a website "Contact Us" form submission.
+   *
+   * Sample Mongo (Mongoose) insert:
+   *   const doc = new this.contactMessageModel(payload);
+   *   await doc.save();
+   */
+  async submitContact(dto: ContactSubmitDto, req?: Request) {
+    const consentAudit = buildWebsiteConsentAudit(dto, req);
+
+    await this.verifyOptionalRecaptcha(dto);
+
     const countryId = String(dto.countryId ?? '').trim();
     const stateId = String(dto.stateId ?? '').trim();
     const enquiryType = String(dto.enquiryType ?? '').trim();
     await this.assertContactCountryAndState(countryId, stateId);
 
-    // Google reCAPTCHA v2 — verify before any contact business logic.
-    await this.recaptchaService.assertRecaptchaToken(
-      pickRecaptchaToken(dto as unknown as Record<string, unknown>),
-    );
-
     const name = String(dto.name ?? '').trim();
-    const email = String(dto.email ?? '').trim().toLowerCase();
+    const email = String(dto.email ?? '')
+      .trim()
+      .toLowerCase();
     const phoneNumber = String(dto.phoneNumber ?? dto.phone ?? '').trim();
     const subject = String(dto.subject ?? '').trim();
     const message = String(dto.message ?? '').trim();
@@ -1794,6 +1896,7 @@ export class WebsiteService {
       countryId,
       stateId,
       enquiryType,
+      consentAudit,
     };
 
     let saved: ContactMessageDocument;
@@ -1835,14 +1938,13 @@ export class WebsiteService {
    * Public event registration form submit.
    * Enforces unique (eventSlug, email); returns a human-readable referenceCode.
    */
-  async submitEventRegistration(dto: EventRegistrationSubmitDto) {
-    // Optional on this endpoint — verify only when the client sends a token.
-    const recaptchaToken = pickRecaptchaToken(
-      dto as unknown as Record<string, unknown>,
-    );
-    if (recaptchaToken) {
-      await this.recaptchaService.assertRecaptchaToken(recaptchaToken);
-    }
+  async submitEventRegistration(
+    dto: EventRegistrationSubmitDto,
+    req?: Request,
+  ) {
+    const consentAudit = buildWebsiteConsentAudit(dto, req);
+
+    await this.verifyOptionalRecaptcha(dto);
 
     const eventSlug = String(dto.eventSlug ?? '').trim();
     const email = String(dto.email ?? '')
@@ -1858,11 +1960,25 @@ export class WebsiteService {
       });
     }
 
+    const eventTitle = String(dto.eventTitle ?? '').trim();
+    const {
+      sessionsOfInterestOptions: configuredSessions,
+      format: eventFormats,
+    } = await this.resolveEventForRegistration(eventSlug, eventTitle);
+    const attendanceMode = validateRegistrationAttendanceMode(
+      eventFormats,
+      dto.attendanceMode,
+    );
+    const sessionsOfInterest = validateRegistrationSessionsOfInterest(
+      configuredSessions,
+      dto.sessionsOfInterest,
+    );
+
     const referenceCode = await this.nextEventRegistrationReferenceCode();
     const payload: Partial<EventRegistration> = {
       referenceCode,
       eventSlug,
-      eventTitle: String(dto.eventTitle ?? '').trim(),
+      eventTitle,
       eventDate: String(dto.eventDate ?? '').trim(),
       eventTime: String(dto.eventTime ?? '').trim(),
       eventLocation: String(dto.eventLocation ?? '').trim(),
@@ -1872,15 +1988,14 @@ export class WebsiteService {
       city: String(dto.city ?? '').trim(),
       organisation: String(dto.organisation ?? '').trim(),
       designation: String(dto.designation ?? '').trim(),
-      attendanceMode: dto.attendanceMode,
+      attendanceMode,
       participantRole: dto.participantRole,
-      sessionsOfInterest: Array.isArray(dto.sessionsOfInterest)
-        ? dto.sessionsOfInterest.map((s) => String(s ?? '').trim()).filter(Boolean)
-        : [],
+      sessionsOfInterest,
       accessibilityOrDietaryNotes: String(
         dto.accessibilityOrDietaryNotes ?? '',
       ).trim(),
       consent: true,
+      consentAudit,
       sourcePath: String(dto.sourcePath ?? '').trim(),
       status: 'new',
       adminNotes: '',
@@ -2007,7 +2122,11 @@ export class WebsiteService {
    * sorted by displayOrder so website follows admin ordering.
    */
   async listWebsiteTeamMembers() {
-    const cacheKey = this.redisService.buildKey('website', 'team-members', 'list-v5');
+    const cacheKey = this.redisService.buildKey(
+      'website',
+      'team-members',
+      'list-v5',
+    );
     try {
       const cached = await this.redisService.get<
         Array<{
@@ -2054,7 +2173,8 @@ export class WebsiteService {
 
     const baseRows = await Promise.all(
       (rows ?? []).map(async (m: any, idx: number) => {
-        const sector_ids = await this.adminService.resolveTeamMemberSectorIds(m);
+        const sector_ids =
+          await this.adminService.resolveTeamMemberSectorIds(m);
         return {
           s_no: idx + 1,
           id: String(m._id),
@@ -2092,11 +2212,17 @@ export class WebsiteService {
   async submitManufacturerInquiry(
     dto: ManufacturerInquiryDto,
     manufacturerIdFromQuery?: string,
+    req?: Request,
   ) {
-    // Google reCAPTCHA v2 — verify before any inquiry business logic.
-    await this.recaptchaService.assertRecaptchaToken(
-      pickRecaptchaToken(dto as unknown as Record<string, unknown>),
-    );
+    const consentAudit = buildWebsiteConsentAudit(dto, req);
+
+    await this.verifyOptionalRecaptcha(dto);
+
+    // Validate before any notification or email is sent.
+    const countryId = String(dto.countryId ?? '').trim();
+    const stateId = String(dto.stateId ?? '').trim();
+    const enquiryType = String(dto.enquiryType ?? '').trim();
+    await this.assertContactCountryAndState(countryId, stateId);
 
     const manufacturerId = String(
       dto.manufacturerId ?? manufacturerIdFromQuery ?? '',
@@ -2105,9 +2231,8 @@ export class WebsiteService {
       throw new BadRequestException('manufacturerId is required');
     }
 
-    const manufacturer = await this.manufacturersService.findById(
-      manufacturerId,
-    );
+    const manufacturer =
+      await this.manufacturersService.findById(manufacturerId);
     if (!manufacturer) {
       throw new NotFoundException('Manufacturer not found');
     }
@@ -2248,6 +2373,10 @@ ${visitorDetailsBlock}
         productId,
         categoryId,
         urnNumber,
+        countryId,
+        stateId,
+        enquiryType,
+        consentAudit,
       });
       const saved = await inquiryDoc.save();
       await this.createNotification({
@@ -2378,11 +2507,16 @@ ${visitorDetailsBlock}
         }
       } else {
         const relative = raw.replace(/^\/+/, '');
-        const localPath = join(process.cwd(), relative.startsWith('uploads/')
-          ? relative
-          : join('uploads', relative));
+        const localPath = join(
+          process.cwd(),
+          relative.startsWith('uploads/')
+            ? relative
+            : join('uploads', relative),
+        );
         if (!existsSync(localPath)) {
-          this.logger.warn(`Product share image not found locally: ${localPath}`);
+          this.logger.warn(
+            `Product share image not found locally: ${localPath}`,
+          );
           return null;
         }
         buffer = readFileSync(localPath);
@@ -2402,14 +2536,13 @@ ${visitorDetailsBlock}
         return null;
       }
 
-      const ext =
-        contentType.includes('png')
-          ? 'png'
-          : contentType.includes('webp')
-            ? 'webp'
-            : contentType.includes('gif')
-              ? 'gif'
-              : 'jpg';
+      const ext = contentType.includes('png')
+        ? 'png'
+        : contentType.includes('webp')
+          ? 'webp'
+          : contentType.includes('gif')
+            ? 'gif'
+            : 'jpg';
 
       return {
         filename: `greenpro-product.${ext}`,

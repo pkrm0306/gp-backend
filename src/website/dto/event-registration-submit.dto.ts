@@ -2,9 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
-  Equals,
   IsArray,
-  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -14,19 +12,16 @@ import {
   MaxLength,
 } from 'class-validator';
 import {
+  WebsiteConsentFormTypeField,
+  WebsiteConsentRequired,
+  WebsiteConsentTextVersionField,
+  WebsiteConsentedAtField,
+  WebsitePrivacyPolicyUrlField,
+} from './website-consent-field.decorators';
+import {
   EVENT_ATTENDANCE_MODES,
   EVENT_PARTICIPANT_ROLES,
 } from '../../events/schemas/event-registration.schema';
-
-function toOptionalBoolean(value: unknown): boolean | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value === 1;
-  const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
-  if (['false', '0', 'no', 'off'].includes(normalized)) return false;
-  return undefined;
-}
 
 function toStringArray(value: unknown): string[] | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -134,7 +129,12 @@ export class EventRegistrationSubmitDto {
   @Transform(({ value }) => String(value ?? '').trim())
   designation?: string;
 
-  @ApiProperty({ enum: EVENT_ATTENDANCE_MODES, example: 'in-person' })
+  @ApiProperty({
+    enum: EVENT_ATTENDANCE_MODES,
+    example: 'in-person',
+    description:
+      'Must match the event CMS `format`: inperson → in-person, online → online. When the event offers both formats, either value is valid.',
+  })
   @IsString()
   @IsIn([...EVENT_ATTENDANCE_MODES])
   attendanceMode: (typeof EVENT_ATTENDANCE_MODES)[number];
@@ -169,14 +169,20 @@ export class EventRegistrationSubmitDto {
   @Transform(({ value }) => String(value ?? '').trim())
   accessibilityOrDietaryNotes?: string;
 
-  @ApiProperty({
-    example: true,
-    description: 'Must be true to submit registration',
-  })
-  @Transform(({ value }) => toOptionalBoolean(value))
-  @IsBoolean()
-  @Equals(true, { message: 'consent must be true' })
+  @WebsiteConsentRequired()
   consent: boolean;
+
+  @WebsiteConsentFormTypeField('event_registration')
+  consentFormType: 'event_registration';
+
+  @WebsitePrivacyPolicyUrlField()
+  privacyPolicyUrl: string;
+
+  @WebsiteConsentTextVersionField()
+  consentTextVersion: string;
+
+  @WebsiteConsentedAtField()
+  consentedAt: string;
 
   @ApiPropertyOptional({ example: '/event/greenpro-summit-2026' })
   @IsOptional()

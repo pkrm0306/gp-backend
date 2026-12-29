@@ -125,6 +125,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
         if (extra.code && typeof extra.code === 'string') {
           apiResponse.code = extra.code;
         }
+        if (extra.field && typeof extra.field === 'string') {
+          apiResponse.field = extra.field;
+        }
         const fieldErrorSource = extra.fieldErrors ?? extra.errors;
         if (
           fieldErrorSource &&

@@ -40,6 +40,7 @@ describe('AdminController Event Endpoints', () => {
     const res = await controller.createEvent({
       eventName: 'Event 1',
       eventDate: '2026-05-15',
+      format: JSON.stringify(['inperson']),
       programmeAtAGlance: JSON.stringify([
         { time: '09:00 AM', description: 'Registration and welcome' },
       ]),
@@ -82,6 +83,18 @@ describe('AdminController Event Endpoints', () => {
     expect(res.message).toBe('Event created successfully');
   });
 
+  it('rejects create when format is missing', async () => {
+    await expect(
+      controller.createEvent({
+        eventName: 'Event 1',
+        eventDate: '2026-05-15',
+        programmeAtAGlance: JSON.stringify([
+          { time: '09:00 AM', description: 'Day 1' },
+        ]),
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('rejects invalid format values on create', async () => {
     await expect(
       controller.createEvent({
@@ -100,6 +113,7 @@ describe('AdminController Event Endpoints', () => {
       controller.createEvent({
         eventName: 'Event 1',
         eventDate: 'not-a-date',
+        format: JSON.stringify(['inperson']),
         programmeAtAGlance: JSON.stringify([
           { time: '09:00 AM', description: 'Day 1' },
         ]),
@@ -117,6 +131,7 @@ describe('AdminController Event Endpoints', () => {
       eventName: 'Event 1',
       eventStartDate: '2026-05-15',
       eventEndDate: '2026-05-16',
+      format: JSON.stringify(['online']),
       programmeAtAGlance: JSON.stringify([
         { day: 1, time: '09:00 AM', description: 'Registration' },
         { day: 1, time: '10:00 AM', description: 'Keynote' },
@@ -146,6 +161,7 @@ describe('AdminController Event Endpoints', () => {
       eventName: 'Event 1',
       eventStartDate: '2026-05-15',
       eventEndDate: '2026-05-16',
+      format: JSON.stringify(['inperson', 'online']),
       programmeAtAGlance: JSON.stringify([
         {
           day: 1,

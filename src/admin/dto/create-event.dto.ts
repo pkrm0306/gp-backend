@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsEmail,
@@ -77,19 +78,19 @@ export class CreateEventDto {
   )
   eventLocation?: string;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     enum: EVENT_FORMATS,
     isArray: true,
     example: ['inperson', 'online'],
     description:
-      'Event format checkbox multiselect: inperson and/or online. Send as JSON array, repeated form fields, or comma-separated.',
+      'Event format checkbox multiselect (at least one required): inperson and/or online. Send as JSON array, repeated form fields, or comma-separated.',
   })
-  @IsOptional()
   @Transform(({ value }) => normalizeEventFormatInput(value))
   @IsArray()
+  @ArrayMinSize(1, { message: 'format must include at least one of inperson or online' })
   @ArrayUnique()
   @IsIn([...EVENT_FORMATS], { each: true })
-  format?: EventFormat[];
+  format: EventFormat[];
 
   @ApiPropertyOptional({ example: '<p>Eco-labelled products summit</p>' })
   @IsOptional()

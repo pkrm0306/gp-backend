@@ -7,6 +7,13 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
+import {
+  WebsiteConsentFormTypeField,
+  WebsiteConsentRequired,
+  WebsiteConsentTextVersionField,
+  WebsiteConsentedAtField,
+  WebsitePrivacyPolicyUrlField,
+} from './website-consent-field.decorators';
 
 function toOptionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -19,6 +26,21 @@ function toOptionalBoolean(value: unknown): boolean | undefined {
 }
 
 export class NewsletterSubscribeDto {
+  @WebsiteConsentRequired()
+  consent: boolean;
+
+  @WebsiteConsentFormTypeField('newsletter')
+  consentFormType: 'newsletter';
+
+  @WebsitePrivacyPolicyUrlField()
+  privacyPolicyUrl: string;
+
+  @WebsiteConsentTextVersionField()
+  consentTextVersion: string;
+
+  @WebsiteConsentedAtField()
+  consentedAt: string;
+
   @ApiProperty({ example: 'user@example.com' })
   @IsEmail()
   @IsNotEmpty()
@@ -55,7 +77,9 @@ export class NewsletterSubscribeDto {
   captcha?: string;
 
   @ApiProperty({
-    description: 'Google reCAPTCHA v2 response token from the website widget.',
+    required: false,
+    description:
+      'Optional Google reCAPTCHA v2 response token from the website widget. Verified when provided.',
     example: '03AFcWeA...',
   })
   @IsOptional()

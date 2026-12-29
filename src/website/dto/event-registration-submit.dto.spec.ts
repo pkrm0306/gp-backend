@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { EventRegistrationSubmitDto } from './event-registration-submit.dto';
+import { validWebsiteConsentBlock } from './website-consent-fields.fixture';
 
 function buildValid(overrides: Record<string, unknown> = {}) {
   return plainToInstance(EventRegistrationSubmitDto, {
@@ -16,7 +17,7 @@ function buildValid(overrides: Record<string, unknown> = {}) {
     organisation: 'Acme',
     attendanceMode: 'in-person',
     participantRole: 'Manufacturer',
-    consent: true,
+    ...validWebsiteConsentBlock('event_registration'),
     sourcePath: '/event/greenpro-summit-2026',
     ...overrides,
   });

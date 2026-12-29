@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import {
+  WebsiteConsentAudit,
+  WebsiteConsentAuditSchema,
+} from './website-consent-audit.schema';
 
 export type NewsletterSubscriberDocument = NewsletterSubscriber & Document;
 
@@ -28,6 +32,12 @@ export class NewsletterSubscriber {
   /** 1 = active (toggle on), 0 = inactive (toggle off). */
   @Prop({ default: 1 })
   status: number;
+
+  @Prop({ type: WebsiteConsentAuditSchema, required: false })
+  lastConsentAudit?: WebsiteConsentAudit;
+
+  @Prop({ type: [WebsiteConsentAuditSchema], default: [] })
+  consentHistory: WebsiteConsentAudit[];
 
   @Prop({ type: Boolean, default: false, index: true })
   isDeleted?: boolean;

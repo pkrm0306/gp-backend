@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import {
+  WebsiteConsentAudit,
+  WebsiteConsentAuditSchema,
+} from './website-consent-audit.schema';
 
 export const INQUIRY_TYPES = ['contact', 'product'] as const;
 export type InquiryType = (typeof INQUIRY_TYPES)[number];
@@ -55,6 +59,9 @@ export class ContactMessage {
 
   @Prop({ required: false, trim: true, default: '' })
   urnNumber?: string;
+
+  @Prop({ type: WebsiteConsentAuditSchema, required: false })
+  consentAudit?: WebsiteConsentAudit;
 
   /** Admin acknowledged this enquiry (one-way; cannot be unset via API). */
   @Prop({ required: false, default: false, index: true })

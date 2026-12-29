@@ -127,19 +127,22 @@ import {
 import { PaymentsService } from '../payments/payments.service';
 import { AdminListPaymentsDto } from '../payments/dto/admin-list-payments.dto';
 import {
-  EVENT_KEY_THEME_DESCRIPTION_MAX,
-  EVENT_KEY_THEME_HEADING_MAX,
-  EVENT_KEY_THEMES_MAX,
+  EVENT_HIGHLIGHT_DESCRIPTION_MAX,
+  EVENT_HIGHLIGHT_HEADING_MAX,
+  EVENT_HIGHLIGHTS_MAX,
   EVENT_PROGRAMME_DESCRIPTION_MAX,
   EVENT_PROGRAMME_TIME_MAX,
+  EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX,
+  EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX,
   EVENT_TAG_ITEM_MAX,
   EVENT_TAGS_MAX,
   EVENT_VENUE_AND_TRAVEL_MAX,
   EVENT_WHO_SHOULD_ATTEND_ITEM_MAX,
   EVENT_WHO_SHOULD_ATTEND_MAX,
   normalizeEventTagsInput,
-  normalizeKeyThemesInput,
+  normalizeEventHighlightsInput,
   normalizeProgrammeAtAGlanceInput,
+  normalizeSessionsOfInterestOptionsInput,
   normalizeVenueAndTravelInput,
   normalizeWhoShouldAttendInput,
   pickFormArrayField,
@@ -1179,8 +1182,16 @@ export class AdminController {
           'whoShouldAttendList',
         ]),
       ),
-      keyThemes: normalizeKeyThemesInput(
-        pickFormArrayField(body, ['keyThemes', 'key_themes', 'themes']),
+      eventHighlights: normalizeEventHighlightsInput(
+        pickFormArrayField(body, [
+          'eventHighlights',
+          'event_highlights',
+          'keyHighlights',
+          'key_highlights',
+          'keyThemes',
+          'key_themes',
+          'themes',
+        ]),
       ),
       programmeAtAGlance: normalizeProgrammeAtAGlanceInput(
         pickFormArrayField(body, [
@@ -1194,6 +1205,14 @@ export class AdminController {
         pickScalar(['venueAndTravel', 'venue_and_travel', 'venueTravel']),
       ),
       tags: normalizeEventTagsInput(pickFormArrayField(body, ['tags'])),
+      sessionsOfInterestOptions: normalizeSessionsOfInterestOptionsInput(
+        pickFormArrayField(body, [
+          'sessionsOfInterestOptions',
+          'sessions_of_interest_options',
+          'registrationSessionsOptions',
+          'registration_sessions_options',
+        ]),
+      ),
     };
   }
 
@@ -1513,7 +1532,7 @@ export class AdminController {
   @ApiOperation({
     summary: 'Create event',
     description:
-      `Creates an event (Admin panel). Multipart fields: eventName, images (first ${EVENT_MAX_IMAGES} kept; extras ignored), event start/end dates, times, location, format (inperson/online multiselect), description, contact person details, and detail sections (whoShouldAttend, keyThemes, programmeAtAGlance, venueAndTravel, tags). Programme at a glance accepts any number of {day?, time, description} entries (multiple per day allowed; at least one required). Array fields may be sent as JSON strings.`,
+      `Creates an event (Admin panel). Multipart fields: eventName, images (first ${EVENT_MAX_IMAGES} kept; extras ignored), event start/end dates, times, location, format (inperson/online multiselect), description, contact person details, and detail sections (whoShouldAttend, eventHighlights, programmeAtAGlance, venueAndTravel, tags, sessionsOfInterestOptions). Programme at a glance accepts any number of {day?, time, description} entries (multiple per day allowed; at least one required). Array fields may be sent as JSON strings.`,
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -1553,9 +1572,9 @@ export class AdminController {
           description: `JSON array of strings (max ${EVENT_WHO_SHOULD_ATTEND_MAX} items, ${EVENT_WHO_SHOULD_ATTEND_ITEM_MAX} chars each)`,
           example: '["Architects and consultants","Manufacturers"]',
         },
-        keyThemes: {
+        eventHighlights: {
           type: 'string',
-          description: `JSON array of {heading, description} (max ${EVENT_KEY_THEMES_MAX}; heading ${EVENT_KEY_THEME_HEADING_MAX}, description ${EVENT_KEY_THEME_DESCRIPTION_MAX})`,
+          description: `JSON array of {heading, description} (max ${EVENT_HIGHLIGHTS_MAX}; heading ${EVENT_HIGHLIGHT_HEADING_MAX}, description ${EVENT_HIGHLIGHT_DESCRIPTION_MAX})`,
           example:
             '[{"heading":"Net-zero materials","description":"Pathways to lower embodied carbon in construction."}]',
         },
@@ -1573,6 +1592,11 @@ export class AdminController {
           type: 'string',
           description: `JSON array of strings (max ${EVENT_TAGS_MAX} items, ${EVENT_TAG_ITEM_MAX} chars each)`,
           example: '["Summit","Building materials","Eco-labels"]',
+        },
+        sessionsOfInterestOptions: {
+          type: 'string',
+          description: `JSON array of registration session checkbox labels (max ${EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX} items, ${EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX} chars each). Empty hides the sessions block on the website.`,
+          example: '["Opening keynote","Product showcase"]',
         },
       },
     },
@@ -1679,7 +1703,7 @@ export class AdminController {
       eventStartTime: dto.eventStartTime,
       eventEndTime: dto.eventEndTime,
       eventLocation: dto.eventLocation,
-      ...(dto.format !== undefined ? { format: dto.format } : {}),
+      format: dto.format,
       eventDescription: dto.eventDescription,
       contactPersonName: dto.contactPersonName,
       contactPersonDesignation: dto.contactPersonDesignation,
@@ -1689,14 +1713,17 @@ export class AdminController {
       ...(detailSections.whoShouldAttend !== undefined
         ? { whoShouldAttend: detailSections.whoShouldAttend }
         : {}),
-      ...(detailSections.keyThemes !== undefined
-        ? { keyThemes: detailSections.keyThemes }
+      ...(detailSections.eventHighlights !== undefined
+        ? { eventHighlights: detailSections.eventHighlights }
         : {}),
       programmeAtAGlance: detailSections.programmeAtAGlance ?? [],
       ...(detailSections.venueAndTravel !== undefined
         ? { venueAndTravel: detailSections.venueAndTravel }
         : {}),
       ...(detailSections.tags !== undefined ? { tags: detailSections.tags } : {}),
+      ...(detailSections.sessionsOfInterestOptions !== undefined
+        ? { sessionsOfInterestOptions: detailSections.sessionsOfInterestOptions }
+        : {}),
       ...(eventImage ? { eventImage, galleryImages: uploadedImages } : {}),
       ...(eventStatus !== undefined ? { eventStatus } : {}),
     });
@@ -1723,7 +1750,7 @@ export class AdminController {
   @ApiOperation({
     summary: 'Edit event',
     description:
-      `Edits an event (Admin panel). Same fields as create, including format (inperson/online multiselect), detail sections (whoShouldAttend, keyThemes, programmeAtAGlance, venueAndTravel, tags) and images (first ${EVENT_MAX_IMAGES} of existingImages + new uploads kept; extras ignored). Pass existingImages as a JSON array of kept URLs and upload new files via image/images. Programme at a glance accepts any number of {day?, time, description} entries when sent. URL param \`id\` can be MongoDB _id or numeric eventId.`,
+      `Edits an event (Admin panel). Same fields as create, including format (inperson/online multiselect), detail sections (whoShouldAttend, eventHighlights, programmeAtAGlance, venueAndTravel, tags, sessionsOfInterestOptions) and images (first ${EVENT_MAX_IMAGES} of existingImages + new uploads kept; extras ignored). Pass existingImages as a JSON array of kept URLs and upload new files via image/images. Programme at a glance accepts any number of {day?, time, description} entries when sent. URL param \`id\` can be MongoDB _id or numeric eventId.`,
   })
   @ApiParam({ name: 'id', description: 'MongoDB _id OR numeric eventId' })
   @ApiConsumes('multipart/form-data')
@@ -1766,9 +1793,9 @@ export class AdminController {
           type: 'string',
           description: `JSON array of strings (max ${EVENT_WHO_SHOULD_ATTEND_MAX} items)`,
         },
-        keyThemes: {
+        eventHighlights: {
           type: 'string',
-          description: `JSON array of {heading, description} (max ${EVENT_KEY_THEMES_MAX})`,
+          description: `JSON array of {heading, description} (max ${EVENT_HIGHLIGHTS_MAX})`,
         },
         programmeAtAGlance: {
           type: 'string',
@@ -1782,6 +1809,11 @@ export class AdminController {
         tags: {
           type: 'string',
           description: `JSON array of strings (max ${EVENT_TAGS_MAX} items)`,
+        },
+        sessionsOfInterestOptions: {
+          type: 'string',
+          description: `JSON array of registration session checkbox labels (max ${EVENT_SESSIONS_OF_INTEREST_OPTIONS_MAX} items, ${EVENT_SESSIONS_OF_INTEREST_OPTION_ITEM_MAX} chars each). Empty hides the sessions block on the website.`,
+          example: '["Opening keynote","Product showcase"]',
         },
       },
     },
@@ -1932,8 +1964,8 @@ export class AdminController {
       ...(detailSections.whoShouldAttend !== undefined
         ? { whoShouldAttend: detailSections.whoShouldAttend }
         : {}),
-      ...(detailSections.keyThemes !== undefined
-        ? { keyThemes: detailSections.keyThemes }
+      ...(detailSections.eventHighlights !== undefined
+        ? { eventHighlights: detailSections.eventHighlights }
         : {}),
       ...(detailSections.programmeAtAGlance !== undefined
         ? { programmeAtAGlance: detailSections.programmeAtAGlance }
@@ -1942,6 +1974,9 @@ export class AdminController {
         ? { venueAndTravel: detailSections.venueAndTravel }
         : {}),
       ...(detailSections.tags !== undefined ? { tags: detailSections.tags } : {}),
+      ...(detailSections.sessionsOfInterestOptions !== undefined
+        ? { sessionsOfInterestOptions: detailSections.sessionsOfInterestOptions }
+        : {}),
       ...(eventStatus !== undefined ? { eventStatus } : {}),
       ...(mergedImages !== undefined
         ? {

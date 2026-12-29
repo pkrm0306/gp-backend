@@ -2,6 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   Allow,
   IsEmail,
+  IsIn,
+  IsMongoId,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -10,13 +12,39 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
+import {
+  WebsiteConsentFormTypeField,
+  WebsiteConsentRequired,
+  WebsiteConsentTextVersionField,
+  WebsiteConsentedAtField,
+  WebsitePrivacyPolicyUrlField,
+} from './website-consent-field.decorators';
+import {
+  CONTACT_ENQUIRY_TYPES,
+  type ContactEnquiryType,
+} from './contact-submit.dto';
 
 /**
  * Manufacturer inquiry POST body — visitor fields from the public form.
- * `recaptchaToken` is required and verified server-side before processing.
+ * Optional `recaptchaToken` is verified server-side when provided.
  * Manufacturer can be provided via body/query `manufacturerId`.
  */
 export class ManufacturerInquiryDto {
+  @WebsiteConsentRequired()
+  consent: boolean;
+
+  @WebsiteConsentFormTypeField('manufacturer_inquiry')
+  consentFormType: 'manufacturer_inquiry';
+
+  @WebsitePrivacyPolicyUrlField()
+  privacyPolicyUrl: string;
+
+  @WebsiteConsentTextVersionField()
+  consentTextVersion: string;
+
+  @WebsiteConsentedAtField()
+  consentedAt: string;
+
   @ApiProperty({
     required: false,
     example: '680c9ccbe5fce6d879ec4aa1',
@@ -130,6 +158,27 @@ export class ManufacturerInquiryDto {
   })
   contact?: string;
 
+  @ApiProperty({ example: '6998547b14999ba875c7d70c' })
+  @IsNotEmpty({ message: 'countryId is required' })
+  @IsMongoId({ message: 'countryId is invalid' })
+  countryId: string;
+
+  @ApiProperty({ example: '6998559514999ba875c7dea8' })
+  @IsNotEmpty({ message: 'stateId is required' })
+  @IsMongoId({ message: 'stateId is invalid' })
+  stateId: string;
+
+  @ApiProperty({
+    example: 'New Certification',
+    enum: CONTACT_ENQUIRY_TYPES,
+  })
+  @IsNotEmpty({ message: 'enquiryType is required' })
+  @IsIn([...CONTACT_ENQUIRY_TYPES], {
+    message:
+      'enquiryType must be one of: New Certification, Certification Renewal, Technical Support, General Inquiry',
+  })
+  enquiryType: ContactEnquiryType;
+
   @ApiProperty({
     required: false,
     example: 'I would like more details about your products.',
@@ -170,13 +219,19 @@ export class ManufacturerInquiryDto {
   @Allow()
   'g-recaptcha-response'?: string;
 
-  @ApiProperty({ required: false, description: 'Mongo product id from product detail page.' })
+  @ApiProperty({
+    required: false,
+    description: 'Mongo product id from product detail page.',
+  })
   @IsOptional()
   @IsString()
   @Transform(({ value }) => String(value ?? '').trim())
   productId?: string;
 
-  @ApiProperty({ required: false, description: 'Category id from product detail page.' })
+  @ApiProperty({
+    required: false,
+    description: 'Category id from product detail page.',
+  })
   @IsOptional()
   @IsString()
   @Transform(({ value }) => String(value ?? '').trim())

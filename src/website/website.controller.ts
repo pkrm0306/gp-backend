@@ -264,7 +264,7 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Public article by id',
     description:
-      'Returns one active article for the public website (title, description, date, image/images). First image is the heading; all images are for the gallery below What\'s inside.',
+      "Returns one active article for the public website (title, description, date, image/images). First image is the heading; all images are for the gallery below What's inside.",
   })
   @ApiResponse({ status: 200, description: 'Article retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Article not found' })
@@ -309,7 +309,7 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Public events list (paginated)',
     description:
-      'Returns published events (eventStatus=1) for the public website events page (past and upcoming). Each row includes `is_active` based on end date. Default pagination: page=1, limit=10 (max 200). Sorted by event date (newest first).',
+      'Returns published events (eventStatus=1) for the public website events page (past and upcoming). Each row includes `format` (CMS inperson/online), `allowedAttendanceModes` (registration values), and `is_active` based on end date. Default pagination: page=1, limit=10 (max 200). Sorted by event date (newest first).',
   })
   @ApiResponse({
     status: 200,
@@ -391,7 +391,10 @@ export class WebsiteController {
     @Body() dto: AdminListProductsDto,
   ) {
     const origin = `${req.protocol}://${req.get('host')}`;
-    return this.websiteService.listPublicCertifiedProductsForWebsite(dto, origin);
+    return this.websiteService.listPublicCertifiedProductsForWebsite(
+      dto,
+      origin,
+    );
   }
 
   @Post('public/products/certified/list/legacy')
@@ -406,9 +409,7 @@ export class WebsiteController {
     status: 200,
     description: 'Certified products retrieved successfully',
   })
-  async listPublicCertifiedProductsLegacy(
-    @Body() dto: AdminListProductsDto,
-  ) {
+  async listPublicCertifiedProductsLegacy(@Body() dto: AdminListProductsDto) {
     return this.websiteService.getPublicCertifiedProducts(dto);
   }
 
@@ -511,12 +512,12 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Newsletter subscribe',
     description:
-      'Public website newsletter subscribe form. Accepts email + preferences (Green Products / Events) and `recaptchaToken` (required). reCAPTCHA is verified server-side before subscribe.',
+      'Public website newsletter subscribe form. Requires consent fields (`consent`, `consentFormType`: newsletter, `privacyPolicyUrl`, `consentTextVersion`, `consentedAt`) and email + preferences (Green Products / Events). Optional `recaptchaToken` is verified when provided.',
   })
   @ApiResponse({ status: 201, description: 'Subscribed/updated successfully' })
   @ApiResponse({ status: 400, description: 'Validation error' })
-  async subscribe(@Body() dto: NewsletterSubscribeDto) {
-    const data = await this.websiteService.subscribeNewsletter(dto);
+  async subscribe(@Body() dto: NewsletterSubscribeDto, @Req() req: Request) {
+    const data = await this.websiteService.subscribeNewsletter(dto, req);
     return { message: 'Subscribed successfully', data };
   }
 
@@ -546,12 +547,12 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Website contact form submit',
     description:
-      'Accepts contact form fields: name, email, phoneNumber, countryId, stateId, enquiryType, subject, message, and `recaptchaToken` (required). reCAPTCHA is verified server-side before the message is saved.',
+      'Accepts contact form fields plus required consent block (`consentFormType`: contact), name, email, phoneNumber, countryId, stateId, enquiryType, subject, and message. Optional `recaptchaToken` is verified when provided.',
   })
   @ApiResponse({ status: 201, description: 'Message submitted successfully' })
   @ApiResponse({ status: 400, description: 'Validation error' })
-  async submitContact(@Body() dto: ContactSubmitDto) {
-    const data = await this.websiteService.submitContact(dto);
+  async submitContact(@Body() dto: ContactSubmitDto, @Req() req: Request) {
+    const data = await this.websiteService.submitContact(dto, req);
     return { message: 'Message sent successfully', data };
   }
 
@@ -561,7 +562,8 @@ export class WebsiteController {
     summary: 'Public event registration submit',
     description:
       'Stores an event registration from the public event detail page. ' +
-      'Requires consent=true. Optional `recaptchaToken` is verified when reCAPTCHA is configured. ' +
+      'Requires consent=true. `attendanceMode` must match the event CMS format (inperson → in-person, online → online; both formats when the event offers both). ' +
+      'Optional `recaptchaToken` is verified when reCAPTCHA is configured. ' +
       'Duplicate registrations for the same email + eventSlug return 409.',
   })
   @ApiBody({ type: EventRegistrationSubmitDto })
@@ -593,8 +595,11 @@ export class WebsiteController {
     status: 409,
     description: 'Duplicate registration for email + eventSlug',
   })
-  async submitEventRegistration(@Body() dto: EventRegistrationSubmitDto) {
-    const data = await this.websiteService.submitEventRegistration(dto);
+  async submitEventRegistration(
+    @Body() dto: EventRegistrationSubmitDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.websiteService.submitEventRegistration(dto, req);
     return {
       message: 'Registration saved',
       referenceCode: data.referenceCode,
@@ -661,18 +666,20 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Manufacturer inquiry (send email to customer)',
     description:
-      'Accepts name, email, countryCode (+ dial code from selector), phoneNumber (local digits), optional manufacturerId, optional message/subject, and `recaptchaToken` (required). reCAPTCHA is verified server-side before the inquiry is processed. Sends a confirmation email to the visitor.',
+      'Accepts required consent block (`consentFormType`: manufacturer_inquiry), name, email, countryCode (+ dial code from selector), phoneNumber (local digits), required countryId, stateId, and enquiryType, optional manufacturerId, and optional message/subject. Optional `recaptchaToken` is verified when provided. Sends a confirmation email to the visitor.',
   })
   @ApiResponse({ status: 200, description: 'Email sent successfully' })
   @ApiResponse({ status: 400, description: 'Validation error' })
   @ApiResponse({ status: 404, description: 'Manufacturer not found' })
   async manufacturerInquiry(
     @Body() dto: ManufacturerInquiryDto,
+    @Req() req: Request,
     @Query('manufacturerId') manufacturerId?: string,
   ) {
     const data = await this.websiteService.submitManufacturerInquiry(
       dto,
       manufacturerId,
+      req,
     );
     return { message: 'Email sent successfully', data };
   }

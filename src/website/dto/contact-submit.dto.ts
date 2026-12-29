@@ -1,6 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
-  IsBoolean,
   IsEmail,
   IsIn,
   IsMongoId,
@@ -10,6 +9,13 @@ import {
   Matches,
   ValidateIf,
 } from 'class-validator';
+import {
+  WebsiteConsentFormTypeField,
+  WebsiteConsentRequired,
+  WebsiteConsentTextVersionField,
+  WebsiteConsentedAtField,
+  WebsitePrivacyPolicyUrlField,
+} from './website-consent-field.decorators';
 
 export const CONTACT_ENQUIRY_TYPES = [
   'New Certification',
@@ -21,6 +27,20 @@ export const CONTACT_ENQUIRY_TYPES = [
 export type ContactEnquiryType = (typeof CONTACT_ENQUIRY_TYPES)[number];
 
 export class ContactSubmitDto {
+  @WebsiteConsentRequired()
+  consent: boolean;
+
+  @WebsiteConsentFormTypeField('contact')
+  consentFormType: 'contact';
+
+  @WebsitePrivacyPolicyUrlField()
+  privacyPolicyUrl: string;
+
+  @WebsiteConsentTextVersionField()
+  consentTextVersion: string;
+
+  @WebsiteConsentedAtField()
+  consentedAt: string;
   @ApiProperty({ required: false, example: 'John Doe' })
   @IsOptional()
   @IsString()
@@ -91,7 +111,9 @@ export class ContactSubmitDto {
   message?: string;
 
   @ApiProperty({
-    description: 'Google reCAPTCHA v2 response token from the website widget.',
+    required: false,
+    description:
+      'Optional Google reCAPTCHA v2 response token from the website widget. Verified when provided.',
     example: '03AFcWeA...',
   })
   @IsOptional()
@@ -105,25 +127,4 @@ export class ContactSubmitDto {
   @IsOptional()
   @IsString()
   captchaToken?: string;
-
-  /** Existing website consent audit fields. Whitelisted so submit is not rejected. */
-  @IsOptional()
-  @IsBoolean()
-  consent?: boolean;
-
-  @IsOptional()
-  @IsString()
-  consentFormType?: string;
-
-  @IsOptional()
-  @IsString()
-  privacyPolicyUrl?: string;
-
-  @IsOptional()
-  @IsString()
-  consentTextVersion?: string;
-
-  @IsOptional()
-  @IsString()
-  consentedAt?: string;
 }
