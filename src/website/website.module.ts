@@ -31,6 +31,8 @@ import {
   Category,
   CategorySchema,
 } from '../categories/schemas/category.schema';
+import { Country, CountrySchema } from '../countries/schemas/country.schema';
+import { State, StateSchema } from '../states/schemas/state.schema';
 import {
   VendorUser,
   VendorUserSchema,
@@ -64,6 +66,8 @@ import { RecaptchaService } from '../common/services/recaptcha.service';
       { name: Product.name, schema: ProductSchema },
       { name: Manufacturer.name, schema: ManufacturerSchema },
       { name: Category.name, schema: CategorySchema },
+      { name: Country.name, schema: CountrySchema },
+      { name: State.name, schema: StateSchema },
       { name: VendorUser.name, schema: VendorUserSchema },
       { name: Notification.name, schema: NotificationSchema },
     ]),

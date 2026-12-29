@@ -23,6 +23,18 @@ export class ContactMessage {
   @Prop({ required: false, trim: true, default: '' })
   subject: string;
 
+  /** Country ObjectId from the contact inquiry form. Empty on older records. */
+  @Prop({ required: false, trim: true, default: '' })
+  countryId?: string;
+
+  /** State ObjectId from the contact inquiry form. Empty on older records. */
+  @Prop({ required: false, trim: true, default: '' })
+  stateId?: string;
+
+  /** Contact form type of enquiry. Separate from inquiryType (contact | product). */
+  @Prop({ required: false, trim: true, default: '' })
+  enquiryType?: string;
+
   @Prop({ required: false, trim: true, default: '' })
   message: string;
 

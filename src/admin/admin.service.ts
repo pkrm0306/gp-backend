@@ -150,6 +150,7 @@ import {
   ProductPlantDocument,
 } from '../product-registration/schemas/product-plant.schema';
 import { State, StateDocument } from '../states/schemas/state.schema';
+import { Country, CountryDocument } from '../countries/schemas/country.schema';
 import {
   ActivityLog,
   ActivityLogDocument,
@@ -299,6 +300,8 @@ export class AdminService {
     private productPlantModel: Model<ProductPlantDocument>,
     @InjectModel(State.name)
     private stateModel: Model<StateDocument>,
+    @InjectModel(Country.name)
+    private countryModel: Model<CountryDocument>,
     @InjectModel(ActivityLog.name)
     private activityLogModel: Model<ActivityLogDocument>,
     @InjectModel(PaymentDetails.name)
@@ -3706,6 +3709,81 @@ export class AdminService {
     };
   }
 
+  private geoDisplayName(
+    doc: Record<string, unknown> | null | undefined,
+    keys: string[],
+  ): string {
+    if (!doc) return '';
+    for (const key of keys) {
+      const value = String(doc[key] ?? '').trim();
+      if (value) return value;
+    }
+    return '';
+  }
+
+  private async resolveContactGeoNames(
+    rows: Array<Record<string, unknown>>,
+  ): Promise<Map<string, { countryName: string; stateName: string }>> {
+    const countryIds = this.collectValidObjectIds(
+      rows.map((row) => String(row.countryId ?? '')),
+    );
+    const stateIds = this.collectValidObjectIds(
+      rows.map((row) => String(row.stateId ?? '')),
+    );
+
+    const [countries, states] = await Promise.all([
+      countryIds.length
+        ? this.countryModel
+            .find({ _id: { $in: countryIds } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      stateIds.length
+        ? this.stateModel
+            .find({ _id: { $in: stateIds } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+    ]);
+
+    const countryNames = new Map<string, string>();
+    for (const country of countries ?? []) {
+      countryNames.set(
+        String((country as any)._id),
+        this.geoDisplayName(country as Record<string, unknown>, [
+          'name',
+          'countryName',
+          'country_name',
+        ]),
+      );
+    }
+    const stateNames = new Map<string, string>();
+    for (const state of states ?? []) {
+      stateNames.set(
+        String((state as any)._id),
+        this.geoDisplayName(state as Record<string, unknown>, [
+          'name',
+          'stateName',
+          'state_name',
+        ]),
+      );
+    }
+
+    const resolved = new Map<
+      string,
+      { countryName: string; stateName: string }
+    >();
+    for (const row of rows) {
+      const countryId = String(row.countryId ?? '').trim();
+      const stateId = String(row.stateId ?? '').trim();
+      resolved.set(String(row._id ?? row.id ?? ''), {
+        countryName: countryId ? (countryNames.get(countryId) ?? '') : '',
+        stateName: stateId ? (stateNames.get(stateId) ?? '') : '',
+      });
+    }
+    return resolved;
+  }
+
   async listContactMessages() {
     const rows = await this.contactMessageModel
       .find({
@@ -3718,27 +3796,42 @@ export class AdminService {
         ],
       })
       .select(
-        'name email phoneNumber message subject createdAt inquiryType isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
+        'name email phoneNumber message subject countryId stateId enquiryType createdAt inquiryType isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
       )
       .sort({ createdAt: -1, _id: -1 })
       .lean()
       .exec();
 
-    return (rows ?? []).map((r, idx) => ({
-      s_no: idx + 1,
-      id: String(r._id),
-      name: String(r.name ?? ''),
-      email: String(r.email ?? ''),
-      phoneNo: String((r as any).phoneNumber ?? ''),
-      message:
-        typeof (r as any).message === 'string'
-          ? String((r as any).message).trim()
-          : '',
-      subject: String((r as any).subject ?? ''),
-      createdAt: (r as any).createdAt ?? null,
-      inquiryType: 'contact',
-      ...this.mapInquiryAcknowledgement(r as Record<string, unknown>),
-    }));
+    const geoNames = await this.resolveContactGeoNames(
+      (rows ?? []) as Array<Record<string, unknown>>,
+    );
+
+    return (rows ?? []).map((r, idx) => {
+      const geo = geoNames.get(String(r._id)) ?? {
+        countryName: '',
+        stateName: '',
+      };
+      return {
+        s_no: idx + 1,
+        id: String(r._id),
+        name: String(r.name ?? ''),
+        email: String(r.email ?? ''),
+        phoneNo: String((r as any).phoneNumber ?? ''),
+        message:
+          typeof (r as any).message === 'string'
+            ? String((r as any).message).trim()
+            : '',
+        subject: String((r as any).subject ?? ''),
+        countryId: String((r as any).countryId ?? ''),
+        countryName: geo.countryName,
+        stateId: String((r as any).stateId ?? ''),
+        stateName: geo.stateName,
+        enquiryType: String((r as any).enquiryType ?? ''),
+        createdAt: (r as any).createdAt ?? null,
+        inquiryType: 'contact',
+        ...this.mapInquiryAcknowledgement(r as Record<string, unknown>),
+      };
+    });
   }
 
   private collectValidObjectIds(values: Iterable<string>): Types.ObjectId[] {
@@ -3961,7 +4054,7 @@ export class AdminService {
     const msg = await this.contactMessageModel
       .findOne({ _id: objectId, ...NOT_SOFT_DELETED })
       .select(
-        'name email phoneNumber message subject createdAt inquiryType isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
+        'name email phoneNumber message subject countryId stateId enquiryType createdAt inquiryType isAcknowledged acknowledgedAt acknowledgedBy isReminded remindedAt',
       )
       .lean()
       .exec();
@@ -3969,6 +4062,14 @@ export class AdminService {
     if (!msg) {
       throw new NotFoundException('Contact message not found');
     }
+
+    const geoNames = await this.resolveContactGeoNames([
+      msg as unknown as Record<string, unknown>,
+    ]);
+    const geo = geoNames.get(String(msg._id)) ?? {
+      countryName: '',
+      stateName: '',
+    };
 
     return {
       id: String(msg._id),
@@ -3978,6 +4079,11 @@ export class AdminService {
       phoneNo: String((msg as any).phoneNumber ?? ''),
       subject: String((msg as any).subject ?? ''),
       message: String((msg as any).message ?? ''),
+      countryId: String((msg as any).countryId ?? ''),
+      countryName: geo.countryName,
+      stateId: String((msg as any).stateId ?? ''),
+      stateName: geo.stateName,
+      enquiryType: String((msg as any).enquiryType ?? ''),
       createdAt: (msg as any).createdAt ?? null,
       inquiryType: String((msg as any).inquiryType ?? 'contact'),
       ...this.mapInquiryAcknowledgement(msg as Record<string, unknown>),

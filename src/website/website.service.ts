@@ -84,6 +84,8 @@ import {
   Category,
   CategoryDocument,
 } from '../categories/schemas/category.schema';
+import { Country, CountryDocument } from '../countries/schemas/country.schema';
+import { State, StateDocument } from '../states/schemas/state.schema';
 import {
   matchWebsitePublicCertifiedProducts,
 } from '../product-registration/constants/website-public-product.filter';
@@ -168,6 +170,10 @@ export class WebsiteService {
     private manufacturerModel: Model<ManufacturerDocument>,
     @InjectModel(Category.name)
     private categoryModel: Model<CategoryDocument>,
+    @InjectModel(Country.name)
+    private countryModel: Model<CountryDocument>,
+    @InjectModel(State.name)
+    private stateModel: Model<StateDocument>,
     private manufacturersService: ManufacturersService,
     private readonly adminService: AdminService,
     private readonly galleryService: GalleryService,
@@ -1688,7 +1694,85 @@ export class WebsiteService {
    *   const doc = new this.contactMessageModel(payload);
    *   await doc.save();
    */
+  private stateBelongsToCountry(
+    state: Record<string, unknown>,
+    country: Record<string, unknown>,
+  ): boolean {
+    const countryObjectId = String(country._id ?? '').trim();
+    const stateCountryId = String(state.countryId ?? '').trim();
+    if (
+      countryObjectId &&
+      stateCountryId &&
+      stateCountryId === countryObjectId
+    ) {
+      return true;
+    }
+
+    const countryNumericId = country.id;
+    if (
+      countryNumericId != null &&
+      state.country_id != null &&
+      Number(state.country_id) === Number(countryNumericId)
+    ) {
+      return true;
+    }
+
+    const countryCode = String(
+      country.country_code || country.countryCode || country.iso2 || '',
+    )
+      .trim()
+      .toUpperCase();
+    const iso3 = String(country.iso3 ?? '')
+      .trim()
+      .toUpperCase();
+    const stateCountryCode = String(state.country_code ?? '')
+      .trim()
+      .toUpperCase();
+    if (
+      stateCountryCode &&
+      (stateCountryCode === countryCode || stateCountryCode === iso3)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private async assertContactCountryAndState(
+    countryId: string,
+    stateId: string,
+  ): Promise<void> {
+    const country = Types.ObjectId.isValid(countryId)
+      ? await this.countryModel.findById(countryId).lean().exec()
+      : null;
+    if (!country) {
+      throw new BadRequestException('Country not found');
+    }
+
+    const state = Types.ObjectId.isValid(stateId)
+      ? await this.stateModel.findById(stateId).lean().exec()
+      : null;
+    if (!state) {
+      throw new BadRequestException('State not found');
+    }
+
+    if (
+      !this.stateBelongsToCountry(
+        state as unknown as Record<string, unknown>,
+        country as unknown as Record<string, unknown>,
+      )
+    ) {
+      throw new BadRequestException(
+        'State does not belong to the selected country',
+      );
+    }
+  }
+
   async submitContact(dto: ContactSubmitDto) {
+    const countryId = String(dto.countryId ?? '').trim();
+    const stateId = String(dto.stateId ?? '').trim();
+    const enquiryType = String(dto.enquiryType ?? '').trim();
+    await this.assertContactCountryAndState(countryId, stateId);
+
     // Google reCAPTCHA v2 — verify before any contact business logic.
     await this.recaptchaService.assertRecaptchaToken(
       pickRecaptchaToken(dto as unknown as Record<string, unknown>),
@@ -1707,6 +1791,9 @@ export class WebsiteService {
       phoneNumber,
       subject,
       message,
+      countryId,
+      stateId,
+      enquiryType,
     };
 
     let saved: ContactMessageDocument;
@@ -1737,6 +1824,9 @@ export class WebsiteService {
       phoneNumber: (saved as any).phoneNumber,
       subject: (saved as any).subject,
       message: (saved as any).message,
+      countryId: String((saved as any).countryId ?? ''),
+      stateId: String((saved as any).stateId ?? ''),
+      enquiryType: String((saved as any).enquiryType ?? ''),
       createdAt: (saved as any).createdAt,
     };
   }

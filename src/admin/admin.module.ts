@@ -68,6 +68,7 @@ import {
 } from '../product-registration/schemas/product-plant.schema';
 import { Category, CategorySchema } from '../categories/schemas/category.schema';
 import { State, StateSchema } from '../states/schemas/state.schema';
+import { Country, CountrySchema } from '../countries/schemas/country.schema';
 import {
   ActivityLog,
   ActivityLogSchema,
@@ -129,6 +130,7 @@ import {
       { name: ProductPlant.name, schema: ProductPlantSchema },
       { name: Category.name, schema: CategorySchema },
       { name: State.name, schema: StateSchema },
+      { name: Country.name, schema: CountrySchema },
       { name: ActivityLog.name, schema: ActivityLogSchema },
       { name: Manufacturer.name, schema: ManufacturerSchema },
       { name: VendorUser.name, schema: VendorUserSchema },

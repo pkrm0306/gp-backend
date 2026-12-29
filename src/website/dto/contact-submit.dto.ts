@@ -1,11 +1,24 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsEmail,
+  IsIn,
+  IsMongoId,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   ValidateIf,
 } from 'class-validator';
+
+export const CONTACT_ENQUIRY_TYPES = [
+  'New Certification',
+  'Certification Renewal',
+  'Technical Support',
+  'General Inquiry',
+] as const;
+
+export type ContactEnquiryType = (typeof CONTACT_ENQUIRY_TYPES)[number];
 
 export class ContactSubmitDto {
   @ApiProperty({ required: false, example: 'John Doe' })
@@ -46,6 +59,27 @@ export class ContactSubmitDto {
   })
   phone?: string;
 
+  @ApiProperty({ example: '6998547b14999ba875c7d70c' })
+  @IsNotEmpty({ message: 'countryId is required' })
+  @IsMongoId({ message: 'countryId is invalid' })
+  countryId: string;
+
+  @ApiProperty({ example: '6998559514999ba875c7dea8' })
+  @IsNotEmpty({ message: 'stateId is required' })
+  @IsMongoId({ message: 'stateId is invalid' })
+  stateId: string;
+
+  @ApiProperty({
+    example: 'New Certification',
+    enum: CONTACT_ENQUIRY_TYPES,
+  })
+  @IsNotEmpty({ message: 'enquiryType is required' })
+  @IsIn([...CONTACT_ENQUIRY_TYPES], {
+    message:
+      'enquiryType must be one of: New Certification, Certification Renewal, Technical Support, General Inquiry',
+  })
+  enquiryType: ContactEnquiryType;
+
   @ApiProperty({ required: false, example: 'Subject of your query' })
   @IsOptional()
   @IsString()
@@ -71,4 +105,25 @@ export class ContactSubmitDto {
   @IsOptional()
   @IsString()
   captchaToken?: string;
+
+  /** Existing website consent audit fields. Whitelisted so submit is not rejected. */
+  @IsOptional()
+  @IsBoolean()
+  consent?: boolean;
+
+  @IsOptional()
+  @IsString()
+  consentFormType?: string;
+
+  @IsOptional()
+  @IsString()
+  privacyPolicyUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  consentTextVersion?: string;
+
+  @IsOptional()
+  @IsString()
+  consentedAt?: string;
 }

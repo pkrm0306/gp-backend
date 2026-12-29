@@ -51,6 +51,8 @@ describe('WebsiteService.submitEventRegistration', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
       emailService as any,
       {} as any,
       adminSystemNotification as any,

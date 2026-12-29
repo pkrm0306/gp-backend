@@ -546,7 +546,7 @@ export class WebsiteController {
   @ApiOperation({
     summary: 'Website contact form submit',
     description:
-      'Accepts contact form fields: name, email, phoneNumber, subject, message, and `recaptchaToken` (required). reCAPTCHA is verified server-side before the message is saved.',
+      'Accepts contact form fields: name, email, phoneNumber, countryId, stateId, enquiryType, subject, message, and `recaptchaToken` (required). reCAPTCHA is verified server-side before the message is saved.',
   })
   @ApiResponse({ status: 201, description: 'Message submitted successfully' })
   @ApiResponse({ status: 400, description: 'Validation error' })
