@@ -30,9 +30,12 @@ describe('EmailService branded shell', () => {
       return map[key];
     });
 
-    service = new EmailService({ get: configGet } as any, {
-      isEnabled: false,
-    } as any);
+    service = new EmailService(
+      { get: configGet } as any,
+      {
+        isEnabled: false,
+      } as any,
+    );
     (service as any).transporters = [
       {
         label: 'mailtrap',
@@ -56,13 +59,16 @@ describe('EmailService branded shell', () => {
     expect(mail.html).toContain('Your registration was approved.');
     expect(mail.html).toContain('Greeting from');
     const cids = (mail.attachments ?? []).map((a: { cid?: string }) => a.cid);
-    expect(cids).toEqual(
-      expect.arrayContaining([
-        GREENPRO_EMAIL_CIDS.logo,
-        GREENPRO_EMAIL_CIDS.pageHeader,
-        GREENPRO_EMAIL_CIDS.socialFb,
-      ]),
-    );
+    expect(cids).toEqual([
+      GREENPRO_EMAIL_CIDS.logo,
+      GREENPRO_EMAIL_CIDS.pageHeader,
+      GREENPRO_EMAIL_CIDS.socialFb,
+      GREENPRO_EMAIL_CIDS.socialTw,
+      GREENPRO_EMAIL_CIDS.socialIn,
+    ]);
+    for (const cid of cids) {
+      expect(mail.html).toContain(`cid:${cid}`);
+    }
   });
 
   it('merges product share CID with layout attachments', () => {

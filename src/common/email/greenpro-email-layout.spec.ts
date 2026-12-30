@@ -1,8 +1,11 @@
-import { existsSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { Logger } from '@nestjs/common';
 import {
-  GREENPRO_EMAIL_ASSET_PATHS,
   GREENPRO_EMAIL_CIDS,
   buildGreenProEmailHtml,
+  getGreenProEmailAssetPaths,
   getGreenProEmailInlineAttachments,
   highlightTerm,
   mergeGreenProEmailAttachments,
@@ -39,21 +42,48 @@ describe('greenpro-email-layout', () => {
     expect(highlightTerm('<script>')).not.toContain('<script>');
   });
 
-  it('loads inline attachments from public/email_template_img when files exist', () => {
+  it('loads all five inline attachments from the branded image directory', () => {
     const attachments = getGreenProEmailInlineAttachments();
-    const expectedFiles = Object.values(GREENPRO_EMAIL_ASSET_PATHS).filter(
-      (path) => existsSync(path),
-    );
-    expect(attachments.length).toBe(expectedFiles.length);
+    expect(attachments).toHaveLength(5);
     expect(attachments.every((a) => a.contentDisposition === 'inline')).toBe(
       true,
     );
-    expect(attachments.map((a) => a.cid)).toEqual(
-      expect.arrayContaining([
-        GREENPRO_EMAIL_CIDS.logo,
-        GREENPRO_EMAIL_CIDS.pageHeader,
-      ]),
-    );
+    expect(attachments.map((a) => a.cid)).toEqual([
+      GREENPRO_EMAIL_CIDS.logo,
+      GREENPRO_EMAIL_CIDS.pageHeader,
+      GREENPRO_EMAIL_CIDS.socialFb,
+      GREENPRO_EMAIL_CIDS.socialTw,
+      GREENPRO_EMAIL_CIDS.socialIn,
+    ]);
+    expect(
+      Object.values(getGreenProEmailAssetPaths()).every((path) =>
+        path.endsWith('.png'),
+      ),
+    ).toBe(true);
+  });
+
+  it('logs a missing branded image and omits its CID from the HTML', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'greenpro-email-'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    try {
+      writeFileSync(join(dir, 'logo.png'), Buffer.from('logo'));
+      const attachments = getGreenProEmailInlineAttachments(dir);
+      expect(attachments.map((a) => a.cid)).toEqual([GREENPRO_EMAIL_CIDS.logo]);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('page-header.png'),
+      );
+
+      const html = buildGreenProEmailHtml({
+        bodyHtml: '<p>Body</p>',
+        assetDir: dir,
+      });
+      expect(html).toContain(`cid:${GREENPRO_EMAIL_CIDS.logo}`);
+      expect(html).not.toContain(`cid:${GREENPRO_EMAIL_CIDS.pageHeader}`);
+      expect(html).not.toContain(`cid:${GREENPRO_EMAIL_CIDS.socialFb}`);
+    } finally {
+      error.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('mergeGreenProEmailAttachments keeps extra CIDs and dedupes layout CIDs', () => {
@@ -74,8 +104,8 @@ describe('greenpro-email-layout', () => {
     const logoHits = merged.filter((a) => a.cid === GREENPRO_EMAIL_CIDS.logo);
     expect(logoHits).toHaveLength(1);
     expect(logoHits[0].filename).toBe('logo.png');
-    expect(
-      merged.some((a) => a.cid === 'greenpro-product-share-image'),
-    ).toBe(true);
+    expect(merged.some((a) => a.cid === 'greenpro-product-share-image')).toBe(
+      true,
+    );
   });
 });

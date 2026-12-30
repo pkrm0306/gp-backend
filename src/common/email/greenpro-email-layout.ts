@@ -1,6 +1,9 @@
+import { Logger } from '@nestjs/common';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import type { Attachment } from 'nodemailer/lib/mailer';
+
+const assetLogger = new Logger('GreenProEmailLayout');
 
 /** Inline CID ids used in the branded shell (must match attachment cid). */
 export const GREENPRO_EMAIL_CIDS = {
@@ -11,15 +14,57 @@ export const GREENPRO_EMAIL_CIDS = {
   socialIn: 'greenpro-social-in',
 } as const;
 
-const ASSET_DIR = join(process.cwd(), 'public', 'email_template_img');
-
-export const GREENPRO_EMAIL_ASSET_PATHS = {
-  logo: join(ASSET_DIR, 'logo.png'),
-  pageHeader: join(ASSET_DIR, 'page-header.png'),
-  socialFb: join(ASSET_DIR, 'social_fb.png'),
-  socialTw: join(ASSET_DIR, 'social_t.png'),
-  socialIn: join(ASSET_DIR, 'social_in.png'),
+const ASSET_FILENAMES = {
+  logo: 'logo.png',
+  pageHeader: 'page-header.png',
+  socialFb: 'social_fb.png',
+  socialTw: 'social_t.png',
+  socialIn: 'social_in.png',
 } as const;
+
+/**
+ * Directories that may contain the branded images.
+ * Walk up from this file so both `src/common/email` and
+ * `dist/src/common/email` resolve the project `public/` folder.
+ * `process.cwd()` is a second candidate when the process starts elsewhere.
+ */
+export function greenProEmailAssetDirs(): string[] {
+  const dirs: string[] = [];
+  let dir = __dirname;
+  for (let i = 0; i < 6; i += 1) {
+    dirs.push(join(dir, 'public', 'email_template_img'));
+    const parent = join(dir, '..');
+    if (parent === dir) break;
+    dir = parent;
+  }
+  dirs.push(join(process.cwd(), 'public', 'email_template_img'));
+  return [...new Set(dirs)];
+}
+
+function resolveAssetPath(filename: string, assetDir?: string): string | null {
+  const dirs = assetDir ? [assetDir] : greenProEmailAssetDirs();
+  for (const dir of dirs) {
+    const path = join(dir, filename);
+    if (existsSync(path)) return path;
+  }
+  return null;
+}
+
+/** Resolved paths for the branded images. Missing files keep the first candidate path. */
+export function getGreenProEmailAssetPaths(
+  assetDir?: string,
+): Record<keyof typeof ASSET_FILENAMES, string> {
+  const fallbackDir = assetDir ?? greenProEmailAssetDirs()[0];
+  const resolved = {} as Record<keyof typeof ASSET_FILENAMES, string>;
+  for (const key of Object.keys(ASSET_FILENAMES) as Array<
+    keyof typeof ASSET_FILENAMES
+  >) {
+    const filename = ASSET_FILENAMES[key];
+    resolved[key] =
+      resolveAssetPath(filename, assetDir) ?? join(fallbackDir, filename);
+  }
+  return resolved;
+}
 
 /** Peach highlight used for key terms (GreenPro, OTP, etc.). */
 export const GREENPRO_HIGHLIGHT_STYLE =
@@ -43,6 +88,8 @@ export type GreenProEmailLayoutOptions = {
    * Set false when the body already includes its own sign-off chrome.
    */
   includeStandardSignOff?: boolean;
+  /** Test override for the branded image directory. */
+  assetDir?: string;
 };
 
 export function escapeEmailHtml(input: string): string {
@@ -68,11 +115,11 @@ export function highlightHtml(html: string, terms: string[]): string {
   for (const term of terms) {
     const t = String(term ?? '').trim();
     if (!t) continue;
-    const re = new RegExp(
-      `(?<![\\w@])(${escapeRegExp(t)})(?![\\w])`,
-      'gi',
+    const re = new RegExp(`(?<![\\w@])(${escapeRegExp(t)})(?![\\w])`, 'gi');
+    out = out.replace(
+      re,
+      `<span style="${GREENPRO_HIGHLIGHT_STYLE}">$1</span>`,
     );
-    out = out.replace(re, `<span style="${GREENPRO_HIGHLIGHT_STYLE}">$1</span>`);
   }
   return out;
 }
@@ -84,7 +131,8 @@ function escapeRegExp(value: string): string {
 function readAssetBuffer(path: string): Buffer | null {
   try {
     if (!existsSync(path)) return null;
-    return readFileSync(path);
+    const content = readFileSync(path);
+    return content.length > 0 ? content : null;
   } catch {
     return null;
   }
@@ -92,45 +140,38 @@ function readAssetBuffer(path: string): Buffer | null {
 
 /**
  * Nodemailer inline attachments for the branded shell.
- * Missing files are skipped (layout still sends; image cells may be empty).
+ * A missing file is logged and omitted. The HTML must not reference its CID.
  */
-export function getGreenProEmailInlineAttachments(): Attachment[] {
+export function getGreenProEmailInlineAttachments(
+  assetDir?: string,
+): Attachment[] {
   const specs: Array<{
     cid: string;
     filename: string;
-    path: string;
   }> = [
-    {
-      cid: GREENPRO_EMAIL_CIDS.logo,
-      filename: 'logo.png',
-      path: GREENPRO_EMAIL_ASSET_PATHS.logo,
-    },
+    { cid: GREENPRO_EMAIL_CIDS.logo, filename: ASSET_FILENAMES.logo },
     {
       cid: GREENPRO_EMAIL_CIDS.pageHeader,
-      filename: 'page-header.png',
-      path: GREENPRO_EMAIL_ASSET_PATHS.pageHeader,
+      filename: ASSET_FILENAMES.pageHeader,
     },
-    {
-      cid: GREENPRO_EMAIL_CIDS.socialFb,
-      filename: 'social_fb.png',
-      path: GREENPRO_EMAIL_ASSET_PATHS.socialFb,
-    },
-    {
-      cid: GREENPRO_EMAIL_CIDS.socialTw,
-      filename: 'social_t.png',
-      path: GREENPRO_EMAIL_ASSET_PATHS.socialTw,
-    },
-    {
-      cid: GREENPRO_EMAIL_CIDS.socialIn,
-      filename: 'social_in.png',
-      path: GREENPRO_EMAIL_ASSET_PATHS.socialIn,
-    },
+    { cid: GREENPRO_EMAIL_CIDS.socialFb, filename: ASSET_FILENAMES.socialFb },
+    { cid: GREENPRO_EMAIL_CIDS.socialTw, filename: ASSET_FILENAMES.socialTw },
+    { cid: GREENPRO_EMAIL_CIDS.socialIn, filename: ASSET_FILENAMES.socialIn },
   ];
 
+  const lookedIn = (assetDir ? [assetDir] : greenProEmailAssetDirs()).join(
+    ', ',
+  );
   const attachments: Attachment[] = [];
   for (const spec of specs) {
-    const content = readAssetBuffer(spec.path);
-    if (!content) continue;
+    const path = resolveAssetPath(spec.filename, assetDir);
+    const content = path ? readAssetBuffer(path) : null;
+    if (!content) {
+      assetLogger.error(
+        `Missing branded email image: ${spec.filename}. Looked in: ${lookedIn}`,
+      );
+      continue;
+    }
     attachments.push({
       filename: spec.filename,
       content,
@@ -145,8 +186,9 @@ export function getGreenProEmailInlineAttachments(): Attachment[] {
 /** Merge caller attachments with layout CIDs; layout wins on cid collision. */
 export function mergeGreenProEmailAttachments(
   explicit?: Attachment[] | null,
+  assetDir?: string,
 ): Attachment[] {
-  const layout = getGreenProEmailInlineAttachments();
+  const layout = getGreenProEmailInlineAttachments(assetDir);
   const layoutCids = new Set(
     layout.map((a) => String(a.cid ?? '').toLowerCase()).filter(Boolean),
   );
@@ -155,6 +197,14 @@ export function mergeGreenProEmailAttachments(
     return !cid || !layoutCids.has(cid);
   });
   return [...layout, ...extra];
+}
+
+function attachedCids(assetDir?: string): Set<string> {
+  return new Set(
+    getGreenProEmailInlineAttachments(assetDir)
+      .map((attachment) => String(attachment.cid ?? ''))
+      .filter(Boolean),
+  );
 }
 
 function navLink(label: string, href?: string): string {
@@ -170,7 +220,9 @@ function socialIcon(
   cid: string,
   href: string | undefined,
   alt: string,
+  available: Set<string>,
 ): string {
+  if (!available.has(cid)) return '';
   const img = `<img src="cid:${cid}" alt="${escapeEmailHtml(alt)}" width="28" height="28" style="display:inline-block;width:28px;height:28px;border:0;" />`;
   const url = String(href ?? '').trim() || '#';
   return `<a href="${escapeEmailHtml(url)}" style="display:inline-block;margin:0 10px;text-decoration:none;">${img}</a>`;
@@ -188,8 +240,15 @@ export function buildGreenProEmailHtml(
     String(options.contactEmail ?? '').trim() || DEFAULT_CONTACT_EMAIL;
   const includeSignOff = options.includeStandardSignOff !== false;
 
+  const available = attachedCids(options.assetDir);
   const about = navLink('ABOUT', options.aboutUrl);
   const contact = navLink('CONTACT', options.contactUrl || options.aboutUrl);
+  const logoHtml = available.has(GREENPRO_EMAIL_CIDS.logo)
+    ? `<img src="cid:${GREENPRO_EMAIL_CIDS.logo}" alt="GreenPro" width="88" style="display:block;width:88px;max-width:88px;height:auto;border:0;" />`
+    : '';
+  const headerHtml = available.has(GREENPRO_EMAIL_CIDS.pageHeader)
+    ? `<img src="cid:${GREENPRO_EMAIL_CIDS.pageHeader}" alt="GreenPro — IGBC · GreenCo · CII" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0;" />`
+    : '';
 
   const signOffHtml = includeSignOff
     ? `
@@ -230,7 +289,7 @@ export function buildGreenProEmailHtml(
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
                 <tr>
                   <td align="left" valign="middle" style="width:50%;">
-                    <img src="cid:${GREENPRO_EMAIL_CIDS.logo}" alt="GreenPro" width="88" style="display:block;width:88px;max-width:88px;height:auto;border:0;" />
+                    ${logoHtml}
                   </td>
                   <td align="right" valign="middle" style="width:50%;">
                     ${about}
@@ -244,7 +303,7 @@ export function buildGreenProEmailHtml(
           <!-- Brand banner -->
           <tr>
             <td style="padding:8px 0 0 0;">
-              <img src="cid:${GREENPRO_EMAIL_CIDS.pageHeader}" alt="GreenPro — IGBC · GreenCo · CII" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0;" />
+              ${headerHtml}
             </td>
           </tr>
           <!-- Body slot -->
@@ -261,9 +320,9 @@ export function buildGreenProEmailHtml(
           <tr>
             <td style="background:#16a34a;padding:22px 16px;text-align:center;">
               <div style="margin:0 0 14px 0;">
-                ${socialIcon(GREENPRO_EMAIL_CIDS.socialFb, options.facebookUrl, 'Facebook')}
-                ${socialIcon(GREENPRO_EMAIL_CIDS.socialTw, options.twitterUrl, 'Twitter')}
-                ${socialIcon(GREENPRO_EMAIL_CIDS.socialIn, options.linkedinUrl, 'LinkedIn')}
+                ${socialIcon(GREENPRO_EMAIL_CIDS.socialFb, options.facebookUrl, 'Facebook', available)}
+                ${socialIcon(GREENPRO_EMAIL_CIDS.socialTw, options.twitterUrl, 'Twitter', available)}
+                ${socialIcon(GREENPRO_EMAIL_CIDS.socialIn, options.linkedinUrl, 'LinkedIn', available)}
               </div>
               <p style="margin:0;font-size:12px;line-height:1.5;color:#ffffff;font-family:Arial,Helvetica,sans-serif;">
                 &copy; Copyright ${year} ${highlightTerm('GreenPro')}. All rights Reserved.
